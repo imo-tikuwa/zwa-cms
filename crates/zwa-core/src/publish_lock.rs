@@ -28,7 +28,7 @@ pub enum Holder {
 }
 
 impl Holder {
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Holder::App => "ZWA CMS のアプリ",
             Holder::GithubActions => "GitHub Actions（予約投稿）",
@@ -57,12 +57,11 @@ pub struct Busy {
 }
 
 impl Busy {
+    /// The holder's own lock expires after `LEASE_MINUTES`, so a publish
+    /// that crashed stops blocking without anything said here.
     pub fn message(&self) -> String {
         let who = self.by.map(Holder::label).unwrap_or("別の公開");
-        format!(
-            "{who}がサイトを公開している途中です（{} UTC に開始）。終わってから、もう一度公開してください。{LEASE_MINUTES} 分たっても終わらない場合は、止まったものとみなして公開できるようになります。",
-            self.since.replace('T', " ").trim_end_matches('Z')
-        )
+        format!("{who}がサイトを公開しています。1 分ほど待ってから、もう一度「サイトに公開」を押してください。")
     }
 }
 

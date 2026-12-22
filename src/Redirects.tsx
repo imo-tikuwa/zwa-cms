@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Redirect, RedirectInput, deleteRedirect, listRedirects, saveRedirect } from "./lib/redirects";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
-import { Button, Code, Group, Modal, Paper, SegmentedControl, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import { Button, Group, Modal, Paper, SegmentedControl, Stack, Table, Text, TextInput, Title } from "@mantine/core";
 import { Alert } from "./ui/Alert";
 import { toast } from "./ui/Toast";
 import { MessageText } from "./ui/CopyButton";
@@ -60,7 +60,7 @@ export function Redirects() {
         </Button>
       </Group>
       <Text size="sm" c="dimmed">
-        スラッグを変えた記事や、移転前のサイトの URL を、新しい URL に転送します。次の「サイトに公開」から反映されます。
+        スラッグを変えた記事や、移転前のサイトの URL を、新しい URL に転送します。設定を反映するには「サイトに公開」が必要です。
       </Text>
       {!form && error && <Alert level="error">{error}</Alert>}
       {items?.length === 0 && (
@@ -81,14 +81,8 @@ export function Redirects() {
             <Table.Tbody>
               {items.map((r) => (
                 <Table.Tr key={r.id} onClick={() => edit(r)} style={{ cursor: "pointer" }}>
-                  <Table.Td>
-                    <Code>{r.from_path}</Code>
-                  </Table.Td>
-                  <Table.Td>
-                    <Text size="sm" c="dimmed">
-                      {r.to_path}
-                    </Text>
-                  </Table.Td>
+                  <Table.Td className="path-text">{r.from_path}</Table.Td>
+                  <Table.Td className="path-text">{r.to_path}</Table.Td>
                   <Table.Td>
                     <Text size="sm">{r.status_code}</Text>
                   </Table.Td>

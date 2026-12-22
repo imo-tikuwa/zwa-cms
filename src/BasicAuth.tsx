@@ -67,14 +67,14 @@ export function BasicAuthCard() {
       actions={user && <Badge variant="light">有効</Badge>}
     >
       <Text size="xs" c="dimmed">
-        パスワードはこのサイトの D1 に、ソルト付きの SHA-256
-        だけを保存します（元のパスワードは保存しないので、後から表示できません）。GitHub
-        Actions からの公開でも同じ認証がかかります。プレビューにはかかりません。
+        サイトに反映されるのは次の公開からです。GitHub Actions からの公開でも同じ認証がかかり、プレビューにはかかりません。
       </Text>
       <Text size="xs" c="dimmed">
-        有効な間は、認証を通った閲覧者の画像や CSS のリクエストも Worker
-        を通るため、Workers のリクエスト数（無料プランは 1 日 10
-        万件）に数えられます。認証を通っていないアクセスは 1 件だけです。
+        有効な間は、画像や CSS も含めたすべてのリクエストが Worker を通るので、Workers のリクエスト数に数えられます。無料プランの上限は 1 日 10
+        万件です。認証を通っていないアクセスは、ページを開こうとした 1 件だけ数えられます。
+      </Text>
+      <Text size="xs" c="dimmed">
+        パスワードは D1 にソルト付きの SHA-256 だけを保存します。元のパスワードは残らないので、後から表示できません。
       </Text>
       {user && !editing && (
         <Group gap="sm">

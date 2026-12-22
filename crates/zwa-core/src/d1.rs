@@ -63,13 +63,20 @@ impl D1<'_> {
 
     /// When the site was last published: the time its data was read for the
     /// build, so posts saved during the upload still count as not reflected.
-    /// Stored in `settings` as [`PUBLISHED_AT`].
-    pub async fn mark_published(&self, at: &str) -> Result<()> {
+    /// Stored in `settings` as [`PUBLISHED_AT`]. Also records each post's
+    /// path on the site (`posts.live_path`, from the build's `paths`;
+    /// `updated_at` is left alone so this doesn't count as an edit).
+    pub async fn mark_published(&self, at: &str, paths: &BTreeMap<i64, String>) -> Result<()> {
         self.query(
             "INSERT INTO settings (key, value) VALUES (?1, ?2)
              ON CONFLICT (key) DO UPDATE SET value = excluded.value,
                updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
             &[json!(PUBLISHED_AT), json!(at)],
+        )
+        .await?;
+        self.query(
+            "UPDATE posts SET live_path = (SELECT value FROM json_each(?1) WHERE key = CAST(posts.id AS TEXT))",
+            &[json!(serde_json::to_string(paths)?)],
         )
         .await?;
         Ok(())

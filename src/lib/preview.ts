@@ -12,6 +12,8 @@ export type PublishResult = { url: string; files: number; uploaded: number; warn
 
 /** The busy label while publishing; other screens hold back conflicting actions. */
 export const PUBLISHING = "サイトの公開";
+/** The live site's URL, or null before the first publish. */
+export const publishedUrl = () => invoke<string | null>("published_url");
 export const publishSite = () => whileBusy(PUBLISHING, () => invoke<PublishResult>("site_publish"));
 
 /** Keeps preview pages in the app's light/dark and brightness (they poll for it). */

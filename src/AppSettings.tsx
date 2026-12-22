@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { AppWindow, ExternalLink, FolderOpen, KeyRound, PenLine, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
-import { fieldButtonsEnabled, setFieldButtonsEnabled } from "./AiAssistant";
 import { AiStatus, MODEL_LABELS, aiStatus, deleteAiKey, setAiKey, setDefaultModel } from "./lib/ai";
 import { WindowPrefs, openLogDir, setWindowPrefs, windowPrefs } from "./lib/app";
 import { EditorMode, defaultEditorMode, setDefaultEditorMode } from "./lib/posts";
@@ -32,7 +31,7 @@ export type AppSettingsSection = "window" | "security" | "ai" | "editor";
 const SECTIONS: Section<AppSettingsSection>[] = [
   { key: "window", label: "ウィンドウと通知", icon: <AppWindow size={16} /> },
   { key: "security", label: "セキュリティ", icon: <ShieldCheck size={16} /> },
-  { key: "ai", label: "AI", icon: <Sparkles size={16} /> },
+  { key: "ai", label: "AI アシスタント", icon: <Sparkles size={16} /> },
   { key: "editor", label: "編集画面", icon: <PenLine size={16} /> },
 ];
 
@@ -66,7 +65,6 @@ export function AppSettings({ onKeyChange, section, onSection }: Props) {
         <>
           <ApiKeyCard onKeyChange={onKeyChange} />
           <DefaultModelCard />
-          <FieldButtonsCard />
         </>
       )}
       {section === "editor" && <EditorCard />}
@@ -88,7 +86,7 @@ function DefaultModelCard() {
   return (
     <Card
       title="既定のモデル"
-      description="サイトの「AI」画面でモデルを「PC の既定のモデルを使う」にしているサイトで使います。サイトごとに決めたモデルがあれば、そちらが優先です。"
+      description="サイトごとにモデルを選んでいないときに使うモデルです。サイトごとのモデルは、そのサイトの「AI アシスタント」画面で選べます。"
     >
       {status && (
         <Radio.Group
@@ -141,7 +139,7 @@ function ApiKeyCard({ onKeyChange }: { onKeyChange: (hasKey: boolean) => void })
       toast("API キーを登録しました");
       setMessage({
         error: false,
-        text: "Claude API に接続できることを確かめて、登録しました。記事の編集画面に「AI アシスタント」が表示されます。モデルや執筆方針は、サイトごとに左のメニューの「AI」で設定します。",
+        text: "Claude API に接続できることを確かめて、登録しました。記事の編集画面に「AI アシスタント」が表示されます。モデルや執筆方針は、サイトごとに左のメニューの「AI アシスタント」で設定します。",
       });
     } catch (err) {
       setMessage({ error: true, text: String(err) });
@@ -153,7 +151,7 @@ function ApiKeyCard({ onKeyChange }: { onKeyChange: (hasKey: boolean) => void })
   return (
     <Card
       title="Claude の API キー"
-      description="AI 機能は Anthropic の Claude API を使います。Claude Console で API キーを作って貼り付けてください。料金は Console で購入したクレジット（前払い）から引かれ、残高がなくなると止まります。キーはこの PC のキーチェーンに保存されます。"
+      description="AI アシスタントを使うためのキーです。Claude Console で作って貼り付けてください。料金は Console で前払いしたクレジットから引かれ、残高がなくなると止まります。キーはこの PC のキーチェーンに保存されます。"
       actions={
         <Button
           size="xs"
@@ -210,7 +208,7 @@ function ApiKeyCard({ onKeyChange }: { onKeyChange: (hasKey: boolean) => void })
             autoComplete="off"
             spellCheck={false}
             placeholder="sk-ant-..."
-            description="登録する前に、Claude API に接続できるかを確かめます（料金はかかりません）。"
+            description="登録する前に、Claude API に接続できるかを確かめます。料金はかかりません。"
           />
           <Button type="submit" variant="filled" loading={busy} disabled={!key.trim()}>
             確認して登録
@@ -245,25 +243,6 @@ function EditorCard() {
   );
 }
 
-/** The ✨ buttons beside the post editor's fields. */
-function FieldButtonsCard() {
-  const [fieldButtons, setFieldButtons] = useState(fieldButtonsEnabled);
-  return (
-    <Card title="入力欄の AI ボタン">
-      <Switch
-        label="タイトル・スラッグ・抜粋の欄に AI ボタン（✨）を表示する"
-        description="記事の編集画面で、押すとその欄の案を AI が出します。API キーを登録しているときだけ表示されます。"
-        checked={fieldButtons}
-        onChange={(e) => {
-          setFieldButtons(e.currentTarget.checked);
-          setFieldButtonsEnabled(e.currentTarget.checked);
-          toast("設定を保存しました");
-        }}
-      />
-    </Card>
-  );
-}
-
 function WindowCard() {
   const [prefs, setPrefs] = useState<WindowPrefs | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -292,20 +271,32 @@ function WindowCard() {
       {prefs && (
         <Stack gap="lg">
           <Switch
-            label="閉じてもタスクトレイに常駐する"
-            description="AI の処理やプレビューは閉じた後も続きます。終了はタスクトレイのアイコンのメニューから行います。オフにすると閉じるボタンで終了し、処理中の作業や保存していない変更があるときは確認します。"
-            checked={!prefs.quit_on_close}
-            onChange={(e) => update({ quit_on_close: !e.currentTarget.checked })}
+            label="タスクトレイに常駐"
+            description="閉じるボタンを押してもアプリは終了せず、画面右下のタスクトレイに残ります。問い合わせの確認・AI の処理・プレビューはそのまま続きます。終了は、タスクトレイのアイコンを右クリックして「終了」。オフのときは閉じるボタンで終了します。処理中の作業や保存していない変更があれば確認します。"
+            checked={prefs.keep_in_tray}
+            // Starting at sign-in needs the tray (no window is shown).
+            onChange={(e) => update({ keep_in_tray: e.currentTarget.checked, autostart: e.currentTarget.checked && prefs.autostart })}
           />
           <Switch
-            label="作業が終わったらデスクトップに通知する"
-            description="ウィンドウを閉じている間や最小化している間に、AI の処理・サイトの公開が終わったときや、問い合わせが届いたときに通知します。"
+            label="スタートアップ登録"
+            description={
+              prefs.keep_in_tray
+                ? "Windows にサインインすると自動で起動し、ウィンドウは開かずにタスクトレイに入ります。問い合わせが届けば通知します。"
+                : "ウィンドウを開かずに起動するため、「タスクトレイに常駐」をオンにすると使えます。"
+            }
+            disabled={!prefs.keep_in_tray}
+            checked={prefs.keep_in_tray && prefs.autostart}
+            onChange={(e) => update({ autostart: e.currentTarget.checked })}
+          />
+          <Switch
+            label="デスクトップ通知"
+            description="AI の処理やサイトの公開が終わったとき、問い合わせが届いたときに、Windows の通知で知らせます。ウィンドウを閉じているときと最小化しているときだけです。"
             checked={!prefs.notify_off}
             onChange={(e) => update({ notify_off: !e.currentTarget.checked })}
           />
           <Switch
-            label="確認のときに Windows の通知音を鳴らす"
-            description="削除など取り消せない操作では警告音、それ以外は情報の音です（Windows のサウンド設定に従います）。"
+            label="確認時の通知音"
+            description="確認のダイアログを出すときに、Windows の通知音を鳴らします。削除など取り消せない操作では警告音、それ以外では情報の音です。"
             checked={!prefs.sound_off}
             onChange={(e) => update({ sound_off: !e.currentTarget.checked })}
           />
@@ -319,7 +310,7 @@ function WindowCard() {
 function LogCard() {
   const [error, setError] = useState<string | null>(null);
   return (
-    <Card title="ログ" description="公開の進み具合やエラーを記録しています。うまく動かないときの報告に添えてください。">
+    <Card title="ログ" description="うまく動かないときは、このフォルダのログを報告に添えてください。公開の進み具合やエラーを記録しています。">
       <Group>
         <Button
           variant="default"
@@ -365,7 +356,7 @@ function LockCard() {
 
   return (
     <Card
-      title="Windows Hello でロックする"
+      title="Windows Hello でロック"
       description="Windows Hello（Windows へのサインインに使う PIN など）で解除するまで、アプリを使えないようにします。"
       actions={status?.enabled && <Badge variant="light">オン</Badge>}
     >

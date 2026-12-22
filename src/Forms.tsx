@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { useMediaQuery } from "@mantine/hooks";
+import { useDebouncedValue, useMediaQuery } from "@mantine/hooks";
+import { DatePickerInput, DatesRangeValue } from "@mantine/dates";
+import dayjs from "dayjs";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   DndContext,
@@ -14,8 +16,9 @@ import {
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useAutoAnimate } from "@formkit/auto-animate/react";
-import { ArrowLeft, Database, ExternalLink, Eye, FilePlus, GripVertical, Inbox as InboxIcon, Mail, MailOpen, Plus, Send, ShieldCheck, Trash2 } from "lucide-react";
+import { ArrowLeft, CalendarDays, Database, ExternalLink, Eye, FilePlus, GripVertical, Inbox as InboxIcon, Mail, MailOpen, Plus, RefreshCw, Search, Send, ShieldCheck, Trash2, X } from "lucide-react";
 import { Flow } from "./ui/Flow";
+import { FormNotify } from "./FormNotify";
 import { GuideImage } from "./ui/GuideImage";
 import turnstileTokenImage from "./assets/guide/cloudflare-token-turnstile.png";
 import {
@@ -26,6 +29,8 @@ import {
   FormField,
   FormInput,
   Submission,
+  SubmissionFilter,
+  SubmissionPage,
   defaultFields,
   hasOptions,
   deleteForm,
@@ -34,10 +39,12 @@ import {
   enableForms,
   formsStatus,
   listForms,
+  listFields,
   listSubmissions,
   newFieldId,
   saveForm,
   setSubmissionRead,
+  submittedValue,
 } from "./lib/forms";
 import { TOKEN_PAGE } from "./lib/auth";
 import {
@@ -75,6 +82,8 @@ type Props = {
   onOpenPage: (id: number) => void;
   /** Read state changed (for the sidebar's unread count). */
   onInboxChange: () => void;
+  /** Newest submission seen by the app's periodic check (reloads an open inbox). */
+  latestSubmission: number | null;
   /** The form being edited has unsaved changes (guards leaving the screen). */
   onDirtyChange: (dirty: boolean) => void;
 };
@@ -149,7 +158,7 @@ export function FormsFeatureCard({ onChange }: { onChange: (enabled: boolean) =>
   return (
     <Card title="問い合わせフォーム" actions={enabled && <Badge variant="light">有効</Badge>}>
       <Text size="sm" c="dimmed">
-        固定ページの下に問い合わせフォームを置けます（固定ページの編集画面で選びます）。
+        固定ページの下に問い合わせフォームを置けます。フォームは固定ページの編集画面で選びます。
       </Text>
       <Stack gap="xs">
         <Text size="sm" fw={600}>
@@ -158,13 +167,13 @@ export function FormsFeatureCard({ onChange }: { onChange: (enabled: boolean) =>
         <Flow
           steps={[
             { icon: <Send size={22} />, title: "閲覧者が送信", sub: "公開サイトのフォーム" },
-            { icon: <ShieldCheck size={22} />, title: "ボットを確認", sub: "Cloudflare Turnstile" },
+            { icon: <ShieldCheck size={22} />, title: "ボットではないことを確認", sub: "Cloudflare Turnstile" },
             { icon: <Database size={22} />, title: "D1 に保存", sub: "このサイトのデータベース", accent: true },
             { icon: <InboxIcon size={22} />, title: "アプリで読む", sub: "「問い合わせ」画面" },
           ]}
         />
         <Text size="xs" c="dimmed">
-          送信された内容は、あなたの Cloudflare アカウントにあるこのサイトの D1 データベースにだけ保存され、ほかのサービスには送られません。メールでは届かないので、アプリで確認します（アプリの起動中は 5 分ごとに確認し、新着があれば通知します）。
+          送信された内容はメールでは届きません。アプリの「問い合わせ」で確認します。アプリの起動中は 5 分ごとに確認し、新着があれば通知します。保存先は、あなたの Cloudflare アカウントにあるこのサイトの D1 だけで、ほかのサービスには送られません。
         </Text>
       </Stack>
       {enabled === false && !needsPermission && (
@@ -172,9 +181,14 @@ export function FormsFeatureCard({ onChange }: { onChange: (enabled: boolean) =>
           <Button variant="filled" loading={busy} onClick={enable}>
             有効にする
           </Button>
-          <Text size="xs" c="dimmed">
-            このサイト用の Turnstile ウィジェットを作ります。フォームがサイトに出るのは次の公開からです。
-          </Text>
+          <Stack gap={2}>
+            <Text size="xs" c="dimmed">
+              ボット対策の Cloudflare Turnstile をこのサイト用に用意します。フォームがサイトに出るのは次の公開からです。
+            </Text>
+            <Text size="xs" c="dimmed">
+              Cloudflare のユーザー API トークンに <Code>{FORMS_PERMISSION}</Code> の権限が必要です。足りないときは追加の手順を表示します。
+            </Text>
+          </Stack>
         </Group>
       )}
       {needsPermission && (
@@ -240,16 +254,17 @@ export function FormsFeatureCard({ onChange }: { onChange: (enabled: boolean) =>
           <Text size="sm">
             次に公開したときから、サイトのフォームが消え、送信も受け付けなくなります。フォームの設定と受信した内容は残り、後でまた有効にできます。
           </Text>
-          <Text size="sm">このサイト用の Turnstile ウィジェットは Cloudflare から削除します。</Text>
+          <Text size="sm">ボット対策用の Turnstile のウィジェットは、Cloudflare から削除します。</Text>
         </ConfirmDialog>
       )}
     </Card>
   );
 }
 
-type Selected = { id: number | null; tab: "inbox" | "edit" } | null;
+type FormTab = "inbox" | "edit" | "notify";
+type Selected = { id: number | null; tab: FormTab } | null;
 
-function FormsHome({ onCreatePage, onOpenPage, onInboxChange, onDirtyChange }: Props) {
+function FormsHome({ onCreatePage, onOpenPage, onInboxChange, latestSubmission, onDirtyChange }: Props) {
   const [forms, setForms] = useState<Form[] | null>(null);
   const [selected, setSelected] = useState<Selected>(null);
   const [error, setError] = useState<string | null>(null);
@@ -261,6 +276,8 @@ function FormsHome({ onCreatePage, onOpenPage, onInboxChange, onDirtyChange }: P
 
   useEffect(() => {
     load();
+    // The sidebar's unread count only updates every 5 minutes otherwise.
+    onInboxChange();
   }, []);
 
   const back = () => {
@@ -280,10 +297,12 @@ function FormsHome({ onCreatePage, onOpenPage, onInboxChange, onDirtyChange }: P
         onBack={back}
         onSaved={async (id) => {
           await load();
-          setSelected({ id, tab: "edit" });
+          // Saving the notifications stays on their tab.
+          setSelected((s) => ({ id, tab: s?.tab === "notify" ? "notify" : "edit" }));
         }}
         onDeleted={back}
         onDirtyChange={onDirtyChange}
+        latestSubmission={latestSubmission}
         onCreatePage={onCreatePage}
         onOpenPage={onOpenPage}
         onInboxChange={() => {
@@ -351,14 +370,15 @@ function FormsHome({ onCreatePage, onOpenPage, onInboxChange, onDirtyChange }: P
 
 type DetailProps = {
   form: Form | null;
-  tab: "inbox" | "edit";
-  onTab: (tab: "inbox" | "edit") => void;
+  tab: FormTab;
+  onTab: (tab: FormTab) => void;
   onBack: () => void;
   onSaved: (id: number) => void;
   onDeleted: () => void;
   onCreatePage: (formId: number) => void;
   onOpenPage: (id: number) => void;
   onInboxChange: () => void;
+  latestSubmission: number | null;
   onDirtyChange: (dirty: boolean) => void;
 };
 
@@ -372,6 +392,7 @@ function FormDetail({
   onCreatePage,
   onOpenPage,
   onInboxChange,
+  latestSubmission,
   onDirtyChange,
 }: DetailProps) {
   const [dirty, setDirty] = useState(false);
@@ -408,16 +429,20 @@ function FormDetail({
         </Title>
       </Group>
       {form && (
-        <Tabs value={tab} onChange={(v) => v && guard(() => onTab(v as "inbox" | "edit"))}>
+        <Tabs value={tab} onChange={(v) => v && guard(() => onTab(v as FormTab))}>
           <Tabs.List>
             <Tabs.Tab value="inbox" rightSection={form.unread > 0 ? <Badge size="sm">{form.unread}</Badge> : undefined}>
               受信一覧
             </Tabs.Tab>
             <Tabs.Tab value="edit">フォームの設定</Tabs.Tab>
+            <Tabs.Tab value="notify" rightSection={form.notify.some((t) => t.enabled) ? <Badge size="sm" variant="light">オン</Badge> : undefined}>
+              通知
+            </Tabs.Tab>
           </Tabs.List>
         </Tabs>
       )}
-      {form && tab === "inbox" && <Inbox form={form} onChange={onInboxChange} />}
+      {form && tab === "inbox" && <Inbox form={form} latestId={latestSubmission} onChange={onInboxChange} />}
+      {form && tab === "notify" && <FormNotify key={form.id} form={form} onSaved={() => onSaved(form.id)} onDirtyChange={setDirty} />}
       {tab === "edit" && (
         <>
           {form && (
@@ -457,24 +482,71 @@ const fmtDate = (iso: string) =>
     minute: "2-digit",
   });
 
-function Inbox({ form, onChange }: { form: Form; onChange: () => void }) {
-  const [items, setItems] = useState<Submission[] | null>(null);
+/** The UTC ISO 8601 that `created_at` uses (no milliseconds). */
+const utc = (d: dayjs.Dayjs) => d.toISOString().replace(/\.\d{3}Z$/, "Z");
+
+const shownValue = (v: string | undefined) => (v === "on" ? "チェックあり" : v ?? "");
+
+type InboxProps = {
+  form: Form;
+  /** Newest submission seen by the app's periodic check; a change reloads the list. */
+  latestId: number | null;
+  onChange: () => void;
+};
+
+function Inbox({ form, latestId, onChange }: InboxProps) {
+  const [page, setPage] = useState<SubmissionPage | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [opened, setOpened] = useState<Submission | null>(null);
   const [deleting, setDeleting] = useState<Submission | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [unread, setUnread] = useState(false);
+  const [range, setRange] = useState<DatesRangeValue<string>>([null, null]);
+  const [keyword, setKeyword] = useState("");
+  const [debouncedKeyword] = useDebouncedValue(keyword, 300);
+  /** Field ID → picked choice. */
+  const [choices, setChoices] = useState<Record<string, string>>({});
 
-  const load = () =>
-    listSubmissions(form.id)
-      .then(setItems)
-      .catch((err) => setError(String(err)));
+  const columns = listFields(form);
+  const choiceFields = form.fields.filter((f) => hasOptions(f.type) && f.options?.length);
+  const filter: SubmissionFilter = {
+    unread,
+    // Whole local days.
+    from: range[0] ? utc(dayjs(range[0]).startOf("day")) : null,
+    to: range[1] ? utc(dayjs(range[1]).add(1, "day").startOf("day")) : null,
+    keyword: debouncedKeyword,
+    choices: choiceFields
+      .filter((f) => choices[f.id])
+      .map((f) => ({ field_id: f.id, label: f.label, value: choices[f.id] })),
+  };
+  const filtered = unread || !!range[0] || !!keyword.trim() || filter.choices.length > 0;
+  const filterKey = JSON.stringify(filter);
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const next = await listSubmissions(form.id, filter);
+      setPage(next);
+      setError(null);
+      // Keep the open one up to date.
+      setOpened((o) => (o ? next.items.find((s) => s.id === o.id) ?? o : null));
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
     load();
-  }, [form.id]);
+  }, [form.id, filterKey, latestId]);
 
-  const toggleRead = async (s: Submission) => {
+  const setRead = async (s: Submission, read: boolean) => {
     setError(null);
     try {
-      await setSubmissionRead(s.id, s.read_at === null);
+      await setSubmissionRead(s.id, read);
+      // It may no longer match the filter (unread only), so not from the reload.
+      setOpened((o) => (o?.id === s.id ? { ...o, read_at: read ? new Date().toISOString() : null } : o));
       await load();
       onChange();
     } catch (err) {
@@ -482,55 +554,203 @@ function Inbox({ form, onChange }: { form: Form; onChange: () => void }) {
     }
   };
 
+  const open = (s: Submission) => {
+    setOpened(s);
+    if (s.read_at === null) setRead(s, true);
+  };
+
+  const clear = () => {
+    setUnread(false);
+    setRange([null, null]);
+    setKeyword("");
+    setChoices({});
+  };
+
+  const items = page?.items ?? [];
+
   return (
     <>
       <Text size="sm" c="dimmed">
-        新しい順に最大 200 件を表示します。送信された内容には個人情報が含まれます。不要になったものは削除してください。
+        表に出す項目は、「フォームの設定」の「一覧に表示」で選べます。送信された内容には個人情報が含まれるので、不要になったものは削除してください。
       </Text>
+      <Group gap="sm" align="end">
+        <TextInput
+          label="キーワード"
+          placeholder="すべての項目から探す"
+          leftSection={<Search size={14} />}
+          value={keyword}
+          onChange={(e) => setKeyword(e.target.value)}
+          w={240}
+        />
+        <DatePickerInput
+          type="range"
+          label="受信日"
+          placeholder="すべての期間"
+          valueFormat="YYYY/M/D"
+          monthLabelFormat="YYYY年M月"
+          yearLabelFormat="YYYY年"
+          monthsListFormat="M月"
+          highlightToday
+          allowSingleDateInRange
+          clearable
+          maxDate={new Date()}
+          leftSection={<CalendarDays size={14} />}
+          value={range}
+          onChange={setRange}
+          w={240}
+        />
+        {choiceFields.map((f) => (
+          <Input.Wrapper key={f.id} label={f.label}>
+            <Box w={200}>
+              <Menu
+                label={choices[f.id] ?? "すべて"}
+                items={[
+                  {
+                    key: "",
+                    label: "すべて",
+                    checked: !choices[f.id],
+                    onSelect: () => setChoices(({ [f.id]: _, ...rest }) => rest),
+                  },
+                  { kind: "separator", key: "sep" },
+                  ...(f.options ?? []).map((o) => ({
+                    key: o,
+                    label: o,
+                    checked: choices[f.id] === o,
+                    onSelect: () => setChoices((c) => ({ ...c, [f.id]: o })),
+                  })),
+                ]}
+              />
+            </Box>
+          </Input.Wrapper>
+        ))}
+        <Checkbox label="未読だけ" checked={unread} onChange={(e) => setUnread(e.currentTarget.checked)} mb={8} />
+        <Group gap="xs" ml="auto">
+          {filtered && (
+            <Button variant="subtle" color="gray" leftSection={<X size={14} />} onClick={clear}>
+              条件を解除
+            </Button>
+          )}
+          <Button
+            leftSection={<RefreshCw size={14} />}
+            loading={loading && page !== null}
+            onClick={() => {
+              load();
+              onChange();
+            }}
+          >
+            更新
+          </Button>
+        </Group>
+      </Group>
       {error && <Alert level="error">{error}</Alert>}
-      {items === null && !error && <Text c="dimmed">読み込み中…</Text>}
-      {items?.length === 0 && (
+      {page === null && !error && <Text c="dimmed">読み込み中…</Text>}
+      {page && items.length === 0 && (
         <Paper withBorder radius="md" p="xl">
           <Text size="sm" c="dimmed" ta="center">
-            まだ届いていません。
+            {filtered ? "条件に合う問い合わせはありません。" : "まだ届いていません。"}
           </Text>
         </Paper>
       )}
-      {items?.map((s) => (
-        <Paper key={s.id} withBorder radius="md" p="md" className={s.read_at === null ? "submission unread" : "submission"}>
-          <Stack gap="sm">
-            <Group gap="xs" wrap="nowrap">
-              {s.read_at === null && <Badge size="sm">未読</Badge>}
-              <Text size="sm" c="dimmed">
-                {fmtDate(s.created_at)}
-                {s.page_path && `（${s.page_path}）`}
-              </Text>
+      {page && items.length > 0 && (
+        <>
+          <Text size="sm" c="dimmed">
+            {page.total > items.length ? `${page.total} 件のうち、新しい ${items.length} 件を表示しています。` : `${page.total} 件`}
+          </Text>
+          <Paper withBorder radius="md" style={{ overflow: "hidden" }}>
+            <Table highlightOnHover verticalSpacing="sm" horizontalSpacing="md" className="inbox-table">
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th w={150}>受信日時</Table.Th>
+                  <Table.Th w={90}>未読</Table.Th>
+                  {columns.map((f) => (
+                    <Table.Th key={f.id}>{f.label}</Table.Th>
+                  ))}
+                  <Table.Th>ページ</Table.Th>
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {items.map((s) => (
+                  <Table.Tr
+                    key={s.id}
+                    onClick={() => open(s)}
+                    className={s.read_at === null ? "unread" : undefined}
+                    data-selected={opened?.id === s.id || undefined}
+                    style={{ cursor: "pointer" }}
+                  >
+                    <Table.Td>
+                      <Text size="sm">{fmtDate(s.created_at)}</Text>
+                    </Table.Td>
+                    <Table.Td>{s.read_at === null && <Badge size="sm">未読</Badge>}</Table.Td>
+                    {columns.map((f) => (
+                      <Table.Td key={f.id}>
+                        <Text size="sm" lineClamp={1}>
+                          {shownValue(submittedValue(s, f)?.value)}
+                        </Text>
+                      </Table.Td>
+                    ))}
+                    <Table.Td>
+                      <Text size="sm" c="dimmed" lineClamp={1}>
+                        {s.page_path}
+                      </Text>
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          </Paper>
+        </>
+      )}
+      <Drawer
+        opened={opened !== null}
+        onClose={() => setOpened(null)}
+        position="right"
+        size={520}
+        title={opened ? fmtDate(opened.created_at) : ""}
+      >
+        {opened && (
+          <Stack gap="md">
+            <Group gap="xs">
+              {opened.read_at === null && <Badge size="sm">未読</Badge>}
+              {opened.page_path && (
+                <Text size="sm" c="dimmed">
+                  {opened.page_path} から送信
+                </Text>
+              )}
               <Group gap={4} ml="auto" wrap="nowrap">
                 <Button
                   size="xs"
                   variant="subtle"
                   color="gray"
-                  leftSection={s.read_at === null ? <MailOpen size={14} /> : <Mail size={14} />}
-                  onClick={() => toggleRead(s)}
+                  leftSection={opened.read_at === null ? <MailOpen size={14} /> : <Mail size={14} />}
+                  onClick={() => setRead(opened, opened.read_at === null)}
                 >
-                  {s.read_at === null ? "既読にする" : "未読に戻す"}
+                  {opened.read_at === null ? "既読にする" : "未読に戻す"}
                 </Button>
-                <ActionIcon variant="subtle" color="red" title="削除" aria-label="削除" onClick={() => setDeleting(s)}>
-                  <Trash2 size={16} />
-                </ActionIcon>
+                <Button size="xs" variant="subtle" color="red" leftSection={<Trash2 size={14} />} onClick={() => setDeleting(opened)}>
+                  削除
+                </Button>
               </Group>
             </Group>
+            {opened.notify_error && (
+              <Alert level="warning" title="通知を送れませんでした">
+                {opened.notify_error}
+              </Alert>
+            )}
             <dl className="submission-data selectable">
-              {(s.data ?? []).map((d, i) => (
-                <div key={i}>
-                  <dt>{d.label}</dt>
-                  <dd>{d.value === "on" ? "チェックあり" : d.value || <span className="dim">（空欄）</span>}</dd>
-                </div>
-              ))}
+              {(opened.data ?? []).map((d, i) => {
+                // The field's current name, as in the table's columns.
+                const label = (d.id !== undefined && form.fields.find((f) => f.id === d.id)?.label) || d.label;
+                return (
+                  <div key={i}>
+                    <dt>{label}</dt>
+                    <dd>{shownValue(d.value) || <span className="dim">（空欄）</span>}</dd>
+                  </div>
+                );
+              })}
             </dl>
           </Stack>
-        </Paper>
-      ))}
+        )}
+      </Drawer>
       {deleting && (
         <ConfirmDialog
           title="この問い合わせを削除しますか？"
@@ -538,6 +758,7 @@ function Inbox({ form, onChange }: { form: Form; onChange: () => void }) {
           danger
           onConfirm={async () => {
             await deleteSubmission(deleting.id);
+            setOpened(null);
             await load();
             onChange();
           }}
@@ -640,7 +861,7 @@ function FormEditor({ form, onSaved, onDeleted, onDirtyChange }: EditorProps) {
           value={input.name}
           onChange={(e) => setInput({ ...input, name: e.target.value })}
         />
-        <Input.Wrapper label="項目" description="上から順にフォームに並びます。左端のつまみをドラッグして並べ替えられます。">
+        <Input.Wrapper label="項目" description="上から順にフォームに並びます。左端のつまみをドラッグして並べ替えられます。「一覧に表示」にした項目は、受信一覧の表に列として出ます。">
           <Stack gap="xs" mt={6}>
             <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[restrictToVertical]} onDragEnd={onDragEnd}>
               <SortableContext items={input.fields.map((f) => f.id)} strategy={verticalListSortingStrategy}>
@@ -811,6 +1032,12 @@ function SortableField({ field: f, onChange, onRemove }: FieldProps) {
             />
           </Box>
           <Checkbox label="必須" checked={f.required} onChange={(e) => onChange({ required: e.currentTarget.checked })} />
+          <Checkbox
+            label="一覧に表示"
+            title="受信一覧の表に列として出します。どれも選ばなければ、最初の 1 行のテキストとメールアドレスを出します。"
+            checked={!!f.list}
+            onChange={(e) => onChange({ list: e.currentTarget.checked || undefined })}
+          />
           <ActionIcon variant="subtle" color="red" title="項目を削除" aria-label="項目を削除" onClick={onRemove}>
             <Trash2 size={16} />
           </ActionIcon>

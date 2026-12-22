@@ -130,7 +130,8 @@ async fn preview_includes_drafts() {
     let out = build(&sample(), &options).await.unwrap();
     let draft = String::from_utf8(out.files["posts/draft/index.html"].clone()).unwrap();
     assert!(draft.contains("下書き"));
-    assert!(draft.contains("/__zwa/build"));
+    // The reload script comes from the preview server; the page follows the app's colors.
+    assert!(draft.contains("/__zwa/appearance"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -158,22 +158,5 @@
     })();
   </script>
   {%- endif %}
-  {%- if live_reload %}
-  <script>
-    // Preview only: reload when the app finishes a new build or changes
-    // its light/dark.
-    (() => {
-      const poll = async (url, last) => {
-        try {
-          const now = await (await fetch(url, { cache: "no-store" })).text();
-          if (last[0] !== null && now !== last[0]) location.reload();
-          last[0] = now;
-        } catch {}
-      };
-      const build = [null], appearance = [null];
-      setInterval(() => { poll("/__zwa/build", build); poll("/__zwa/appearance", appearance); }, 1000);
-    })();
-  </script>
-  {%- endif %}
 </body>
 </html>

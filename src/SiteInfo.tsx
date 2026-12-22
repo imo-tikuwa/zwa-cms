@@ -1,8 +1,8 @@
 import { Suspense, lazy, useEffect, useState } from "react";
 import { ArrowRightLeft, Cloud, GitBranch, Globe, Inbox, Info, Link2, Lock, Trash2, Unlink, Users } from "lucide-react";
-import { Site, SitesState, deleteSite } from "./lib/sites";
-import { ConfirmDialog } from "./ui/ConfirmDialog";
-import { Button, Code, Group, Select, Stack, Switch, Text, TextInput, Textarea } from "@mantine/core";
+import { Site, SitesState } from "./lib/sites";
+import { DeleteSiteDialog } from "./SiteDelete";
+import { Button, Code, Group, Select, Stack, Switch, TextInput, Textarea } from "@mantine/core";
 import { Choice, DEFAULT_LANGUAGE, DEFAULT_OFFSET, LANGUAGE_CHOICES, OFFSET_CHOICES, withCurrent } from "./lib/locale";
 import { Alert } from "./ui/Alert";
 import { toast } from "./ui/Toast";
@@ -13,8 +13,7 @@ import { TermPanel } from "./Terms";
 import { Redirects } from "./Redirects";
 import { FormsFeatureCard } from "./Forms";
 import { BasicAuthCard } from "./BasicAuth";
-import { GitHubLink } from "./GitHubLink";
-import { GitHubStatus } from "./lib/github";
+import { GitHubInfo } from "./GitHubLink";
 import { MessageText } from "./ui/CopyButton";
 
 // Development tools in src/dev/, which the public repository does not have
@@ -72,12 +71,12 @@ const FIELDS: Field[] = [
     key: "site.image_max_width",
     label: "画像の最大幅（px）",
     placeholder: "1600",
-    help: "これより幅の広い JPEG・PNG は、公開時に縮小します（R2 の元画像はそのままです）。",
+    help: "これより幅の広い JPEG・PNG は、公開時に縮小します。R2 の元画像はそのままです。",
     group: "url",
   },
   {
     key: "site.search",
-    label: "サイト内検索を使う",
+    label: "サイト内検索",
     help: "オフにすると、検索ページ（/search/）と検索用の索引を出力せず、サイトが軽くなります。",
     toggle: { on: "", off: "off" },
     group: "url",
@@ -85,7 +84,7 @@ const FIELDS: Field[] = [
   {
     key: "site.utc_offset",
     label: "タイムゾーン",
-    help: "日付の表示と、記事の URL の日付に使います。夏時間のある地域は、夏時間でない時期（標準時）の時差を載せています。夏時間には自動で切り替わりません。",
+    help: "日付の表示と、記事の URL の日付に使います。夏時間には切り替わらず、夏時間のある地域では標準時の時差を使います。",
     group: "region",
     choices: { options: OFFSET_CHOICES, fallback: DEFAULT_OFFSET },
   },
@@ -114,7 +113,7 @@ const SECTIONS: Section<SiteSection>[] = [
   { key: "auth", label: "Basic 認証", icon: <Lock size={16} /> },
   { key: "authors", label: "著者", icon: <Users size={16} /> },
   { key: "redirects", label: "リダイレクト", icon: <ArrowRightLeft size={16} /> },
-  { key: "github", label: "GitHub 連携", icon: <GitBranch size={16} /> },
+  { key: "github", label: "GitHub", icon: <GitBranch size={16} /> },
   { key: "cloudflare", label: "Cloudflare", icon: <Cloud size={16} /> },
 ];
 
@@ -127,18 +126,16 @@ type Props = {
   /** Contact forms were turned on or off (the sidebar shows them only when on). */
   onFormsChange: (enabled: boolean) => void;
   /** The GitHub link changed (scheduled posts on or off). */
-  onGitHubChange: (status: GitHubStatus) => void;
   /** The section to open with. */
   initialSection?: SiteSection;
 };
 
-export function SiteInfo({ site, onTitleChange, onForget, onDeleted, onFormsChange, onGitHubChange, initialSection }: Props) {
+export function SiteInfo({ site, onTitleChange, onForget, onDeleted, onFormsChange, initialSection }: Props) {
   const [values, setValues] = useState<SiteSettings | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
   const [section, setSection] = useState<SiteSection>(initialSection ?? "basic");
   const [deleting, setDeleting] = useState(false);
-  const [typedId, setTypedId] = useState("");
 
   useEffect(() => {
     getSiteSettings()
@@ -188,8 +185,6 @@ export function SiteInfo({ site, onTitleChange, onForget, onDeleted, onFormsChan
           value={values[f.key] || f.choices.fallback}
           onChange={(v) => v && set(v)}
           allowDeselect={false}
-          searchable
-          nothingFoundMessage="見つかりません"
           maxDropdownHeight={320}
           comboboxProps={{ withinPortal: true }}
         />
@@ -243,7 +238,7 @@ export function SiteInfo({ site, onTitleChange, onForget, onDeleted, onFormsChan
           <Redirects />
         </Card>
       )}
-      {section === "github" && <GitHubLink siteId={site.id} onChange={onGitHubChange} />}
+      {section === "github" && <GitHubInfo />}
       {section === "cloudflare" && (
         <>
           <Card
@@ -288,10 +283,7 @@ export function SiteInfo({ site, onTitleChange, onForget, onDeleted, onFormsChan
                 color="red"
                 variant="light"
                 leftSection={<Trash2 size={16} />}
-                onClick={() => {
-                  setTypedId("");
-                  setDeleting(true);
-                }}
+                onClick={() => setDeleting(true)}
               >
                 サイトを削除
               </Button>
@@ -302,50 +294,7 @@ export function SiteInfo({ site, onTitleChange, onForget, onDeleted, onFormsChan
               <DemoSeedCard />
             </Suspense>
           )}
-          {deleting && (
-            <ConfirmDialog
-              title={`「${site.title}」を削除しますか？`}
-              confirmLabel="削除する"
-              danger
-              confirmDisabled={typedId !== site.id}
-              onConfirm={async () => {
-                const { state, warnings } = await deleteSite(site.id);
-                toast(`「${site.title}」を削除しました`, {
-                  level: warnings.length ? "error" : "success",
-                  description: warnings.join("\n") || undefined,
-                });
-                onDeleted(state);
-              }}
-              onClose={() => setDeleting(false)}
-            >
-              <Text size="sm">次のものを削除します。元に戻せません。</Text>
-              <ul className="steps">
-                <li>
-                  Worker <Code>{site.worker_name}</Code>（公開中のサイト）
-                </li>
-                <li>
-                  R2 バケット <Code>{site.r2_bucket}</Code>（画像・テーマ）
-                </li>
-                <li>
-                  D1 データベース <Code>{site.d1_database_name}</Code>（記事・設定・受信した問い合わせ）
-                </li>
-                <li>GitHub 連携の予約用 Worker と Actions 用のトークン、問い合わせフォームの Turnstile のウィジェット</li>
-              </ul>
-              <Text size="sm">GitHub のリポジトリとトークンは残ります。不要なら GitHub で削除してください。</Text>
-              <TextInput
-                mt="sm"
-                label={
-                  <>
-                    確認のため、サイト ID <Code>{site.id}</Code> を入力してください
-                  </>
-                }
-                value={typedId}
-                spellCheck={false}
-                autoComplete="off"
-                onChange={(e) => setTypedId(e.target.value)}
-              />
-            </ConfirmDialog>
-          )}
+          {deleting && <DeleteSiteDialog site={site} onDeleted={onDeleted} onClose={() => setDeleting(false)} />}
         </>
       )}
     </SectionLayout>

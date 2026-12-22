@@ -22,6 +22,8 @@ use crate::tray;
 const KEY_MODEL: &str = "ai.model";
 const KEY_GUIDELINES: &str = "ai.guidelines";
 const KEY_PROMPTS: &str = "ai.prompts";
+/// `off` hides the AI features for this site; unset means on.
+const KEY_ENABLED: &str = "ai.enabled";
 
 /// Event carrying streamed text: `{ request_id, text }`.
 const EVENT_DELTA: &str = "ai-delta";
@@ -157,6 +159,32 @@ pub async fn ai_set_key(app: AppHandle, key: String) -> Result<AiStatus> {
 pub fn ai_delete_key(app: AppHandle) -> Result<AiStatus> {
     anthropic::delete_key()?;
     ai_status(app)
+}
+
+/// Whether this site uses the AI features (the API key is per PC).
+#[tauri::command]
+pub async fn ai_site_enabled(app: AppHandle) -> Result<bool> {
+    let value = Db::open(&app)?.d1().setting(KEY_ENABLED).await?;
+    Ok(value.as_deref() != Some("off"))
+}
+
+#[tauri::command]
+pub async fn ai_set_site_enabled(app: AppHandle, enabled: bool) -> Result<()> {
+    let db = Db::open(&app)?;
+    if enabled {
+        db.query("DELETE FROM settings WHERE key = ?1", &[json!(KEY_ENABLED)])
+            .await?;
+    } else {
+        db.query(
+            &format!(
+                "INSERT INTO settings (key, value) VALUES (?1, 'off')
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = {NOW}"
+            ),
+            &[json!(KEY_ENABLED)],
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 #[tauri::command]

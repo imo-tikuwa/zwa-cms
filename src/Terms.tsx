@@ -313,7 +313,7 @@ export function TermPanel({ kind }: { kind: Kind }) {
               )}
               <Textarea
                 label={kind === "author" ? "プロフィール" : "説明"}
-                description={kind === "author" ? "記事の下に表示されます。" : "一覧ページに表示されます（テーマによります）。"}
+                description={kind === "author" ? "記事の下に表示されます。" : "一覧ページに表示されます。表示するかはテーマによります。"}
                 autosize
                 minRows={2}
                 value={form.description ?? ""}
@@ -352,7 +352,7 @@ export function TermPanel({ kind }: { kind: Kind }) {
           onClose={() => setConfirmDelete(false)}
         >
           <Text size="sm">
-            {kind === "author" ? "この著者の記事は著者なしになります（記事自体は残ります）。" : "記事との関連付けも外れます（記事自体は残ります）。"}
+            {kind === "author" ? "この著者の記事は著者なしになります。記事自体は残ります。" : "記事との関連付けも外れます。記事自体は残ります。"}
           </Text>
           {categories && <Text size="sm">子カテゴリーは一つ上の階層に移ります。</Text>}
         </ConfirmDialog>

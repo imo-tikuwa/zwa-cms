@@ -27,7 +27,6 @@ import {
   FieldAiButton,
   categoryIdsFor,
   excerptGenerator,
-  fieldButtonsEnabled,
   tagIdsFor,
   titleSlugGenerator,
   useAiAvailable,
@@ -46,8 +45,11 @@ import {
   Image,
   Input,
   NumberInput,
+  Paper,
   SegmentedControl,
   Stack,
+  Switch,
+  Table,
   Text,
   TextInput,
   Textarea,
@@ -55,6 +57,8 @@ import {
 } from "@mantine/core";
 import { Alert } from "./ui/Alert";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
+import { toast } from "./ui/Toast";
+import { Redirect, deleteRedirect, listRedirects, saveRedirect } from "./lib/redirects";
 import { Menu } from "./ui/Menu";
 import { Tag, listAuthors } from "./lib/taxonomy";
 import { Form, formsStatus, listForms } from "./lib/forms";
@@ -62,7 +66,6 @@ import { Form, formsStatus, listForms } from "./lib/forms";
 type Props = {
   type: PostType;
   /** Scheduled posts are on (GitHub link). null while unknown: no limit. */
-  scheduling: boolean | null;
   /** null creates a new post. */
   id: number | null;
   onClose: () => void;
@@ -88,7 +91,7 @@ const fromLocalInput = (v: string | null) =>
         .replace(/\.\d{3}Z$/, "Z")
     : null;
 
-export function PostEditor({ type, id, onClose, onDirtyChange, onSaved, initialFormId = null, scheduling, onPreviewPath, onPreview }: Props) {
+export function PostEditor({ type, id, onClose, onDirtyChange, onSaved, initialFormId = null, onPreviewPath, onPreview }: Props) {
   const [post, setPost] = useState<PostInput | null>(id === null ? { ...newPost(type), form_id: initialFormId } : null);
   /**
    * The post as last loaded or saved. "Unsaved" means the post differs from
@@ -113,12 +116,16 @@ export function PostEditor({ type, id, onClose, onDirtyChange, onSaved, initialF
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [pickingImage, setPickingImage] = useState(false);
   const [saved, setSaved] = useState(false);
+  /** Forward the old URL when a live post's URL changes (added on save). */
+  const [forward, setForward] = useState(true);
+  /** The slug field is open (the redirect switch waits for 確定). */
+  const [slugEditing, setSlugEditing] = useState(false);
+  const [redirects, setRedirects] = useState<Redirect[]>([]);
   const aiAvailable = useAiAvailable();
   const [aiOpen, setAiOpen] = useState(false);
   // The assistant slides in from the right and out again (styles.css .ai-drawer).
   const aiDrawer = usePresence(aiOpen);
   const [draftOpen, setDraftOpen] = useState(false);
-  const fieldAi = aiAvailable && fieldButtonsEnabled();
 
   const dirty = useMemo(
     () => post !== null && baseline !== null && JSON.stringify(post) !== JSON.stringify(baseline),
@@ -131,8 +138,6 @@ export function PostEditor({ type, id, onClose, onDirtyChange, onSaved, initialF
     setBaseline((b) => (b ? fn(b) : b));
   };
 
-  const futureDate = !!post?.published_at && dayjs(post.published_at).isAfter(dayjs());
-
   useEffect(() => {
     if (id !== null) {
       getPost(id)
@@ -144,6 +149,9 @@ export function PostEditor({ type, id, onClose, onDirtyChange, onSaved, initialF
     }
     getSiteSettings()
       .then(setSiteSettings)
+      .catch(() => {});
+    listRedirects()
+      .then(setRedirects)
       .catch(() => {});
     if (type === "page") {
       listPosts("page")
@@ -191,15 +199,70 @@ export function PostEditor({ type, id, onClose, onDirtyChange, onSaved, initialF
     return () => onPreviewPath?.(null);
   }, [savedPath]);
 
+  // The URL readers have: the one on the site as of the last publish.
+  const livePath = baseline?.live_path ?? null;
+  const movedFrom = post && livePath && post.status === "published" && pathOf(post) !== livePath ? livePath : null;
+  /** Existing redirects to the old URL, pointed at the new one too. */
+  const repointed = movedFrom ? redirects.filter((r) => r.to_path === movedFrom) : [];
+  /** What saving would add or change; empty once it's all in place (e.g. right after saving). */
+  const redirectPlan = movedFrom
+    ? [
+        ...(redirects.some((r) => r.from_path === movedFrom && r.to_path === pathOf(post!))
+          ? []
+          : [{ from: movedFrom, update: redirects.some((r) => r.from_path === movedFrom) }]),
+        ...repointed.filter((r) => r.from_path !== movedFrom).map((r) => ({ from: r.from_path, update: true })),
+      ]
+    : [];
+
+  /**
+   * After saving a published post: its own URL can't be a redirect's source
+   * (e.g. after changing the slug back), and with the switch on, the live URL
+   * and redirects to it forward to the new URL. One redirect per old URL, so
+   * changing the slug twice before publishing updates it.
+   */
+  const updateRedirects = async (saved: PostInput, before: string | null) => {
+    const to = pathOf(saved);
+    const list = await listRedirects();
+    const own = list.filter((r) => r.from_path === to);
+    for (const r of own) await deleteRedirect(r.id);
+    // Redirects made to the URL saved before (not yet on the site) follow
+    // the post, e.g. when the slug goes back to the live one.
+    if (before && before !== to && before !== livePath) {
+      for (const r of list.filter((r) => r.to_path === before && r.from_path !== to)) {
+        await saveRedirect({ ...r, to_path: to });
+      }
+    }
+    if (movedFrom && forward && to !== movedFrom && redirectPlan.length > 0) {
+      const existing = list.find((r) => r.from_path === movedFrom);
+      await saveRedirect({ id: existing?.id ?? null, from_path: movedFrom, to_path: to, status_code: 301 });
+      for (const r of list.filter((r) => r.to_path === movedFrom && r.from_path !== to)) {
+        await saveRedirect({ ...r, to_path: to });
+      }
+      toast("リダイレクトを追加しました", { description: `${movedFrom} → ${to}` });
+    } else if (own.length) {
+      toast("リダイレクトを削除しました", { description: `${to} はこの${type === "post" ? "記事" : "固定ページ"}の URL になったため` });
+    }
+    setRedirects(await listRedirects());
+  };
+
   const save = async (status?: PostInput["status"]) => {
     if (!post) return;
     setSavingTo(status ?? post.status);
     setBusy(true);
     setError(null);
     try {
+      const before = baseline?.id != null && baseline.slug ? pathOf(baseline) : null;
       const result = await savePost({ ...post, status: status ?? post.status });
-      setPost(toInput(result));
-      setBaseline(toInput(result));
+      const next = toInput(result);
+      setPost(next);
+      setBaseline(next);
+      if (next.status === "published") {
+        try {
+          await updateRedirects(next, before);
+        } catch (err) {
+          setError(`保存しましたが、リダイレクトを更新できませんでした: ${err}`);
+        }
+      }
       setSaved(true);
       onSaved?.();
       notifyPublishStatusChange();
@@ -263,14 +326,14 @@ export function PostEditor({ type, id, onClose, onDirtyChange, onSaved, initialF
   };
   const parentOptions = pages.filter((p) => !isUnderSelf(p));
 
-  const slugAi = fieldAi && post.body.trim() && (
+  const slugAi = aiAvailable && post.body.trim() && (
     <FieldAiButton
       title="スラッグの案を出す"
       generate={titleSlugGenerator(context, "slugs")}
       onPick={(slug) => update({ slug })}
     />
   );
-  const excerptAi = fieldAi && post.body.trim() && (
+  const excerptAi = aiAvailable && post.body.trim() && (
     <FieldAiButton title="抜粋の案を出す" generate={excerptGenerator(context)} onPick={(excerpt) => update({ excerpt })} />
   );
 
@@ -294,7 +357,6 @@ export function PostEditor({ type, id, onClose, onDirtyChange, onSaved, initialF
             {/* As saved: unsaved edits are shown by their own badge. */}
             <PostStateBadge
               className="bar-state"
-              scheduling={scheduling}
               state={baseline?.id ? postState({ ...baseline, id: baseline.id }, publish) : "draft"}
             />
             {busy ? (
@@ -321,7 +383,7 @@ export function PostEditor({ type, id, onClose, onDirtyChange, onSaved, initialF
           <Group gap="xs" wrap="nowrap" ml="auto" className="bar-fixed">
             <Tooltip
               label={
-                savedPath ? "プレビュー（保存した内容をブラウザで表示。下書きも表示されます）" : "プレビュー（一度保存すると使えます）"
+                savedPath ? "プレビュー: 保存した内容をブラウザで表示します。下書きも表示されます" : "プレビュー: 一度保存すると使えます"
               }
             >
               <ActionIcon
@@ -382,7 +444,7 @@ export function PostEditor({ type, id, onClose, onDirtyChange, onSaved, initialF
                 <LabelWithAi
                   label="タイトル"
                   ai={
-                    fieldAi &&
+                    aiAvailable &&
                     post.body.trim() && (
                       <FieldAiButton
                         title="タイトルの案を出す"
@@ -406,8 +468,57 @@ export function PostEditor({ type, id, onClose, onDirtyChange, onSaved, initialF
               slug={post.slug}
               published={post.status === "published"}
               onSlug={(slug) => update({ slug })}
+              onEditingChange={setSlugEditing}
               ai={slugAi}
             />
+            {/* After the slug is confirmed, not while typing it. */}
+            {movedFrom && redirectPlan.length > 0 && !slugEditing && (
+              <div className="redirect-reveal">
+                <div>
+                <Paper withBorder radius="md" p="sm" mt={8} className="redirect-switch">
+                  <Group justify="space-between" wrap="nowrap">
+                    <div>
+                      <Text size="sm" fw={600}>
+                        301 リダイレクト設定を作成する
+                      </Text>
+                      <Text size="xs" c="dimmed">
+                        以下の設定を作成します。
+                      </Text>
+                    </div>
+                    <Switch
+                      checked={forward}
+                      onChange={(e) => setForward(e.currentTarget.checked)}
+                      aria-label="301 リダイレクト設定を作成する"
+                    />
+                  </Group>
+                  <Table className={forward ? "redirect-plan" : "redirect-plan off"} verticalSpacing={6} horizontalSpacing="xs">
+                    <Table.Thead>
+                      <Table.Tr>
+                        <Table.Th w={64} />
+                        <Table.Th>転送元</Table.Th>
+                        <Table.Th w={24} />
+                        <Table.Th>転送先</Table.Th>
+                      </Table.Tr>
+                    </Table.Thead>
+                    <Table.Tbody>
+                      {redirectPlan.map(({ from, update }) => (
+                        <Table.Tr key={from}>
+                          <Table.Td>
+                            <Badge size="sm" variant="light" color={update ? "blue" : undefined}>
+                              {update ? "更新" : "新規"}
+                            </Badge>
+                          </Table.Td>
+                          <Table.Td className="path-text">{from}</Table.Td>
+                          <Table.Td c="dimmed">→</Table.Td>
+                          <Table.Td className="path-text">{pathOf(post)}</Table.Td>
+                        </Table.Tr>
+                      ))}
+                    </Table.Tbody>
+                  </Table>
+                </Paper>
+                </div>
+              </div>
+            )}
             <Group justify="space-between" align="flex-end" mt={8}>
               <Text fw={600} size="sm">
                 本文
@@ -441,14 +552,14 @@ export function PostEditor({ type, id, onClose, onDirtyChange, onSaved, initialF
             </Group>
             {post.body_format === "html" && !source && (
               <Alert level="warning">
-                WordPress から取り込んだ HTML です。ビジュアル編集で本文を変えると、エディタが扱えない要素（埋め込みや独自の class
-                など）は失われます。そのまま残したいときは HTML の表示で編集してください。
+                WordPress から取り込んだ HTML です。ビジュアル編集で本文を変えると、埋め込みや独自の class
+                など、エディタが扱えない要素は失われます。そのまま残したいときは HTML の表示で編集してください。
               </Alert>
             )}
             {unsupported && source && (
               <Alert level="warning">
                 本文に、ビジュアル表示では扱えない書き方が含まれているため、{post.body_format === "html" ? "HTML" : "Markdown"}
-                の表示で開きました。この本文はこのまま編集してください（ビジュアル表示にすると、その部分が消えるため切り替わりません）。
+                の表示で開きました。ビジュアル表示にするとその部分が消えるため、この本文はこのまま編集してください。
               </Alert>
             )}
             {source ? (
@@ -484,22 +595,11 @@ export function PostEditor({ type, id, onClose, onDirtyChange, onSaved, initialF
       <aside className="editor-side" hidden={aiDrawer.mounted}>
         <Section title="公開">
           <Text size="xs" c="dimmed">
-            「公開する」で保存した内容は、左下の「サイトに公開」を押すとサイトに載ります。下書きはサイトに載りません（プレビューでは確認できます）。
+            「公開する」で保存した内容は、左下の「サイトに公開」を押すとサイトに載ります。下書きはサイトに載りませんが、プレビューでは確認できます。
           </Text>
           <DateTimePicker
             label="公開日時"
-            description={
-              scheduling === false
-                ? "空欄なら公開した時点の日時になります。未来の日時（予約投稿）は、サイト情報の「GitHub 連携」で予約投稿を有効にすると選べます。"
-                : "空欄なら公開した時点の日時になります。未来の日時にすると、その日時を過ぎると自動でサイトに公開されます（予約投稿。5 分ほど遅れることがあります）。"
-            }
-            // Without the schedule, nothing later than now (the time too, not just the day).
-            maxDate={scheduling === false ? new Date() : undefined}
-            error={
-              scheduling === false && futureDate
-                ? "予約投稿が有効でないため、この日時を過ぎても自動では載りません。日時を過ぎた後の「サイトに公開」で載ります。"
-                : undefined
-            }
+            description="空欄なら公開した時点の日時になります。未来の日時にすると、その日時を過ぎると自動でサイトに公開されます。この予約投稿は 5 分ほど遅れることがあります。"
             placeholder="公開した時点"
             valueFormat="YYYY/M/D HH:mm"
             styles={{ input: { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }}
@@ -749,12 +849,14 @@ type PermalinkProps = {
   slug: string;
   published: boolean;
   onSlug: (slug: string) => void;
+  onEditingChange: (editing: boolean) => void;
   ai: React.ReactNode;
 };
 
 /** The post's URL under the title, with its slug editable in place. */
-function PermalinkBar({ base, path, slug, published, onSlug, ai }: PermalinkProps) {
+function PermalinkBar({ base, path, slug, published, onSlug, onEditingChange, ai }: PermalinkProps) {
   const [editing, setEditing] = useState(!slug);
+  useEffect(() => onEditingChange(editing), [editing]);
   // Show the slug part of the path in bold.
   const at = slug ? path.lastIndexOf(slug) : path.lastIndexOf("…");
   const len = slug ? slug.length : 1;

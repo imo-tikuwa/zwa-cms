@@ -62,7 +62,7 @@ export function SignIn({ onSignedIn }: { onSignedIn: (s: AuthStatus) => void }) 
                   <Code key={p}>{p}</Code>
                 ))}
                 <Text size="xs" c="dimmed" mt={4}>
-                  問い合わせフォームを使う場合は <Code>{FORMS_PERMISSION}</Code> も追加します（後からトークンを編集して追加することもできます）。
+                  問い合わせフォームを使う場合は <Code>{FORMS_PERMISSION}</Code> も追加します。後からトークンを編集して追加することもできます。
                 </Text>
               </Stack>
             </Timeline.Item>

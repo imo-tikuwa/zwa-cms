@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, ArrowUpDown, GitBranch, Plus, Search, X } from "lucide-react";
-import { dismissNotice, noticeDismissed } from "./lib/notice";
+import { ArrowDown, ArrowUp, ArrowUpDown, Plus, Search, X } from "lucide-react";
 import { PostSummary, PostType, formatDate, listPosts } from "./lib/posts";
 import { Button, Group, Paper, Select, Stack, Table, Text, TextInput, UnstyledButton } from "@mantine/core";
 import { POST_STATE_LABELS, PostState, postState, usePublishStatus } from "./lib/publishStatus";
@@ -12,13 +11,8 @@ import { PageHeader } from "./ui/PageHeader";
 
 type Props = {
   type: PostType;
-  /** Scheduled posts are on (GitHub link). null while unknown. */
-  scheduling: boolean | null;
   onOpen: (id: number | null) => void;
-  onOpenGitHub: () => void;
 };
-
-const SCHEDULE_NOTICE = "zwa.github.scheduleNoticeDismissed";
 
 type SortKey = "title" | "published" | "updated";
 // "order" is the pages' own order (as loaded).
@@ -40,12 +34,7 @@ const initialFilters = (type: PostType): Filters => ({
 // Kept while the app runs, so coming back from the editor shows the same list.
 const remembered = new Map<PostType, Filters>();
 
-export function PostList({ type, scheduling, onOpen, onOpenGitHub }: Props) {
-  const [noticeHidden, setNoticeHidden] = useState(() => noticeDismissed(SCHEDULE_NOTICE));
-  const hideNotice = (forever: boolean) => {
-    dismissNotice(SCHEDULE_NOTICE, forever);
-    setNoticeHidden(true);
-  };
+export function PostList({ type, onOpen }: Props) {
   const [posts, setPosts] = useState<PostSummary[] | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [tags, setTags] = useState<Tag[]>([]);
@@ -140,11 +129,7 @@ export function PostList({ type, scheduling, onOpen, onOpenGitHub }: Props) {
   };
 
   const filtering = filters.query.trim() !== "" || filters.state !== null || filters.category !== null || filters.tag !== null;
-  // 予約 is offered only when it can match: the schedule is on, or such posts exist.
-  const anyScheduled = !!posts?.some((p) => postState(p, publish) === "scheduled");
-  const states = (Object.keys(POST_STATE_LABELS) as PostState[]).filter(
-    (s) => s !== "scheduled" || scheduling !== false || anyScheduled || filters.state === "scheduled",
-  );
+  const states = Object.keys(POST_STATE_LABELS) as PostState[];
 
   return (
     <Stack gap="md" className="list">
@@ -153,24 +138,6 @@ export function PostList({ type, scheduling, onOpen, onOpenGitHub }: Props) {
           新規作成
         </Button>
       </PageHeader>
-      {type === "post" && scheduling === false && !noticeHidden && (
-        <Alert
-          compact
-          level="info"
-          title="予約投稿（公開日時を過ぎたら自動で公開）を使うには、GitHub 連携が必要です"
-          onClose={() => hideNotice(false)}
-          actions={
-            <>
-              <Button size="xs" variant="subtle" color="gray" onClick={() => hideNotice(true)}>
-                今後表示しない
-              </Button>
-              <Button size="xs" leftSection={<GitBranch size={14} />} onClick={onOpenGitHub}>
-                GitHub 連携を設定する
-              </Button>
-            </>
-          }
-        />
-      )}
       {error && <Alert level="error">{error}</Alert>}
       {!posts && !error && <Text c="dimmed">読み込み中…</Text>}
       {posts?.length === 0 && (
@@ -288,7 +255,7 @@ export function PostList({ type, scheduling, onOpen, onOpenGitHub }: Props) {
                       </Text>
                     </Table.Td>
                     <Table.Td>
-                      <PostStateBadge state={postState(p, publish)} scheduling={scheduling} />
+                      <PostStateBadge state={postState(p, publish)} />
                     </Table.Td>
                     {type === "page" && <Table.Td>{p.parent_id ? titles.get(p.parent_id) : ""}</Table.Td>}
                     <Table.Td>

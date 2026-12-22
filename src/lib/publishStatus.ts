@@ -42,12 +42,6 @@ export const POST_STATE_LABELS: Record<PostState, { label: string; hint: string 
   live: { label: "公開中", hint: "サイトに載っています" },
 };
 
-/** What a state means. A scheduled post goes up on its own only with the GitHub link. */
-export const stateHint = (state: PostState, scheduling: boolean | null) =>
-  state === "scheduled" && scheduling === false
-    ? "公開日時を過ぎてから「サイトに公開」すると載ります（自動で載せるには GitHub 連携が必要です）"
-    : POST_STATE_LABELS[state].hint;
-
 // Saving a post or publishing the site changes the status; listeners refetch it.
 const listeners = new Set<() => void>();
 export const onPublishStatusChange = (fn: () => void) => {

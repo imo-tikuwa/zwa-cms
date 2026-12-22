@@ -20,7 +20,7 @@
 | 管理画面 | 公開サイトの中 | 公開サイトの中 | なし（エディタと Git で編集） | 手元のデスクトップアプリ |
 | 記事の保存先 | サーバーのデータベース | Cloudflare D1 など | リポジトリのファイル | Cloudflare D1 |
 | 公開サイト | サーバーでページを生成 | Workers でページを生成 | 静的ファイル | 静的ファイル |
-| 必要なもの | PHP とデータベースが動くサーバー | Cloudflare | 開発環境（Node.js など）と Git | Cloudflare とこのアプリ |
+| 必要なもの | PHP とデータベースが動くサーバー | Cloudflare | 開発環境（Node.js など）と Git | Cloudflare・GitHub とこのアプリ |
 | 拡張 | プラグイン・テーマ | プラグイン・テーマ | コードを書いて自由に | テーマ（プラグインはなし） |
 
 ## 特徴
@@ -31,12 +31,13 @@
 - **その場でプレビュー**: 手元でサイトを生成してブラウザで確認できます。下書きも表示されます
 - **日本語のサイト内検索**: ビルド時に索引（[Pagefind](https://pagefind.app/)）を作り、検索はブラウザ内で動きます
 - **複数サイト・複数 PC**: 1 つのアプリで複数のサイトを管理でき、別の PC から同じサイトに接続できます
-- **必要に応じて**: 問い合わせフォーム、Basic 認証、予約投稿（GitHub 連携）、AI アシスタント（Claude API）
+- **テーマは GitHub に**: テーマはサイトの GitHub リポジトリに置き、アプリでプレビューを見ながら編集します。保存ごとにコミットされ、予約投稿も GitHub Actions で公開します
+- **必要に応じて**: 問い合わせフォーム、Basic 認証、AI アシスタント（Claude API）
 
 ## 始め方
 
 1. Cloudflare でユーザー API トークンを作り、アプリに貼り付けます（[準備](docs/setup.md)）
-2. 「サイトを追加」でサイト名とサイト ID を入力すると、D1 と R2 が作られます
+2. 「サイトを追加」でサイト名とサイト ID を入力すると、D1 と R2 が作られます。続けて、テーマを置く GitHub のリポジトリを用意します
 3. 記事を書いて、左下の「プレビュー」で確認します
 4. 「サイトに公開」で `https://zwa-<サイトID>.<アカウントのサブドメイン>.workers.dev/` に公開されます
 
@@ -50,7 +51,7 @@
 | [テーマ](docs/themes.md) | デザイン設定とテーマファイル、どこに保存されるか |
 | [問い合わせフォーム](docs/forms.md) | フォームの作り方、送信内容の保存先、不正な送信の防ぎ方 |
 | [Basic 認証](docs/basic-auth.md) | サイト全体にパスワードをかける |
-| [GitHub 連携（予約投稿）](docs/github-actions.md) | 予約投稿の仕組みと使うトークン |
+| [GitHub 連携](docs/github-actions.md) | テーマと予約投稿のリポジトリ、使うトークン |
 | [AI アシスタント](docs/ai.md) | Claude API を使った添削・下書き |
 | [テーマの作り方](crates/zwa-site/THEME.md) | テンプレートと CSS の書き方（テーマ作者向け） |
 
@@ -79,7 +80,7 @@ pnpm tauri build    # インストーラーの作成
 | `crates/zwa-cli/` | コマンドラインツール `zwa`（GitHub Actions 向け） |
 | `migrations/` | D1 のスキーマ |
 
-`.devcontainer/` に開発用コンテナの定義があります。GitHub 連携で使うサイト用のリポジトリのテンプレートは、別のリポジトリ [zwa-cms-site-template](https://github.com/imo-tikuwa/zwa-cms-site-template) です。
+`.devcontainer/` に開発用コンテナの定義があります。サイト用の GitHub リポジトリのテンプレートは、別のリポジトリ [zwa-cms-site-template](https://github.com/imo-tikuwa/zwa-cms-site-template) です。
 
 ## ライセンス
 

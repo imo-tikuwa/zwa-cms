@@ -255,13 +255,14 @@ code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-siz
 .flow-sub { font-size: 11px; color: var(--muted); line-height: 1.4; }
 .flow-arrow { display: flex; align-items: center; color: var(--muted); flex: none; }
 /* Screenshots of other sites in setup steps (src/ui/GuideImage.tsx). */
-.guide-image { display: block; margin: 6px 0; max-width: 100%; }
+.guide-image, .steps .guide-image { display: block; margin: 14px 0 6px; max-width: 100%; }
 .guide-image img { display: block; max-width: 100%; max-height: 280px; object-fit: contain; object-position: left top; border: 1px solid var(--border); border-radius: var(--mantine-radius-sm); }
 .guide-image:hover img { border-color: var(--accent); }
 .guide-image-hint { display: inline-flex; align-items: center; gap: 4px; margin-top: 2px; }
 .guide-image-full { display: block; max-width: min(1300px, 90vw); height: auto; }
 /* What a prefilled GitHub token page should show (src/GitHubLink.tsx). */
-.token-fields { margin: 6px 0 4px; padding: 8px 12px; background: var(--surface-2); border-radius: var(--mantine-radius-sm); line-height: 1.6; }
+.token-fields { margin: 6px 0 4px; background: var(--surface); line-height: 1.6; }
+.token-fields th { width: 1%; white-space: nowrap; vertical-align: top; font-weight: 500; background: var(--surface-2); }
 
 /* Shown by src/ui/ErrorBoundary.tsx in place of the whole UI. */
 .crash { min-height: 100vh; box-sizing: border-box; overflow: auto; padding: 32px; background: var(--bg); color: var(--text); }
@@ -389,7 +390,86 @@ code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-siz
   overflow-y: auto;
 }
 .sidebar-section { padding: 12px; }
-.nav { display: flex; flex-direction: column; gap: 2px; padding: 0 8px; }
+/* Folded (unpinned): icons only, opening over the screen on hover after a
+   short pause, so passing over it does not. Opening widens first and then
+   fades the labels in; closing fades them out first. Labels are clipped,
+   not reflowed. */
+.shell { position: relative; }
+.sidebar-rail-space { width: 67px; flex-shrink: 0; }
+.sidebar.is-rail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 30;
+  width: 67px;
+  min-width: 0;
+  overflow-x: hidden;
+  white-space: nowrap;
+  transition: width 0.18s ease 0.08s, box-shadow 0.18s ease 0.08s;
+}
+.sidebar.is-rail:is(:hover, :has(:focus-visible)) {
+  width: var(--sidebar-open);
+  box-shadow: 4px 0 24px rgb(0 0 0 / 0.12);
+  transition-delay: 0.15s;
+}
+.sidebar.is-rail > *, .sidebar.is-rail .sidebar-section { min-width: calc(var(--sidebar-open) - 1px); }
+.sidebar.is-rail :is(.mantine-NavLink-body, .mantine-NavLink-section[data-position="right"], .mantine-Button-label, .mantine-Button-section[data-position="right"], .mantine-ActionIcon-root, .mantine-Text-root) {
+  transition: opacity 0.08s ease;
+}
+.sidebar.is-rail:is(:hover, :has(:focus-visible)) :is(.mantine-NavLink-body, .mantine-NavLink-section[data-position="right"], .mantine-Button-label, .mantine-Button-section[data-position="right"], .mantine-ActionIcon-root, .mantine-Text-root) {
+  transition: opacity 0.12s ease 0.3s;
+}
+.sidebar.is-rail:not(:hover):not(:has(:focus-visible)) :is(.mantine-NavLink-body, .mantine-NavLink-section[data-position="right"], .mantine-Button-label, .mantine-Button-section[data-position="right"], .mantine-ActionIcon-root, .mantine-Text-root) {
+  opacity: 0;
+}
+/* Menu items shrink to a rounded square around the icon. */
+.sidebar.is-rail .mantine-NavLink-root { width: 40px; overflow: hidden; transition: width 0.18s ease 0.08s, background-color 0.15s; }
+.sidebar.is-rail:is(:hover, :has(:focus-visible)) .mantine-NavLink-root { width: 100%; transition-delay: 0.15s, 0s; }
+/* Buttons (site menu, preview, publish) draw their frame on ::after so it
+   widens with the sidebar like the menu items; the label does not move. */
+.sidebar.is-rail .mantine-Button-root { isolation: isolate; background: transparent; border-color: transparent; }
+.sidebar.is-rail .mantine-Button-root::after {
+  content: "";
+  position: absolute;
+  inset: -1px auto -1px -1px;
+  z-index: -1;
+  width: 42px;
+  border: var(--button-bd, 1px solid transparent);
+  border-radius: inherit;
+  background: var(--button-bg);
+  transition: width 0.18s ease 0.08s, background-color 0.15s;
+}
+.sidebar.is-rail:is(:hover, :has(:focus-visible)) .mantine-Button-root::after { width: calc(100% + 2px); transition-delay: 0.15s, 0s; }
+.sidebar.is-rail .mantine-Button-root:hover:not(:disabled, [data-disabled])::after { background-color: var(--button-hover, var(--button-bg)); }
+.sidebar.is-rail .mantine-Button-root:is(:disabled, [data-disabled])::after { border-color: transparent; background: var(--mantine-color-disabled); }
+.sidebar.is-rail:not(:hover):not(:has(:focus-visible)) .mantine-Button-root { color: var(--muted); }
+.sidebar.is-rail:not(:hover):not(:has(:focus-visible)) .mantine-Button-root::after { opacity: 0; }
+/* Counts (unpublished changes, unread messages) move onto the icon's corner. */
+.rail-icon { position: relative; display: inline-flex; }
+.rail-count {
+  display: none;
+  position: absolute;
+  top: -7px;
+  left: 9px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.sidebar.is-rail:not(:hover):not(:has(:focus-visible)) .rail-count { display: block; }
+.sidebar.is-rail .mantine-Button-root, .sidebar.is-rail .mantine-Button-inner, .sidebar.is-rail .mantine-NavLink-root { overflow: visible; }
+/* Centered buttons (preview, publish) would put their icon out of view. */
+.sidebar.is-rail:not(:hover):not(:has(:focus-visible)) .mantine-Button-inner { justify-content: flex-start; }
+/* Icons line up with the menus above and below (12px + the button border). */
+.nav { display: flex; flex-direction: column; gap: 2px; padding: 0 13px; }
 .nav .mantine-NavLink-root { border-radius: var(--mantine-radius-md); }
 /* A menu item that just appeared (e.g. contact forms turned on). */
 .nav .nav-new { animation: nav-new 1s ease-in-out 3; }
@@ -400,6 +480,8 @@ code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-siz
 .sidebar-bottom .sidebar-section { padding-top: 10px; padding-bottom: 10px; }
 /* The site actions (preview, publish) and the Cloudflare account are separate groups. */
 .sidebar-bottom .sidebar-section + .sidebar-section { border-top: 1px solid var(--border); }
+/* Pin (keep open) or fold the sidebar; icons line up with the menu. */
+.sidebar-pin { padding: 6px 13px 8px; border-top: 1px solid var(--border); }
 /* Sits over the sidebar's border; the hit area is wider than the line. */
 .sidebar-resizer {
   position: relative;
@@ -422,7 +504,7 @@ code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-siz
 .sidebar-resizer:focus-visible { outline: none; }
 body:has(.sidebar-resizer[data-dragging]) { cursor: col-resize; user-select: none; }
 /* Gray canvas; panels and cards on it are white (--surface). */
-.content { flex: 1; min-width: 0; overflow-y: auto; padding: 28px 32px; background: var(--bg); }
+.content { flex: 1; min-width: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 28px 32px; background: var(--bg); }
 .content:has(> .editor) { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
 .content:has(> .editor) > .notice { margin: 12px 16px; }
 
@@ -647,12 +729,33 @@ body:has(.sidebar-resizer[data-dragging]) { cursor: col-resize; user-select: non
 .media-tile-wrap:hover .media-check, .media-tile-wrap.selecting .media-check { opacity: 1; }
 .media-tile-wrap.checked .media-tile { outline: 3px solid var(--accent); outline-offset: -2px; opacity: 0.85; }
 .media-tile.selected { outline: 3px solid var(--accent); outline-offset: -2px; }
-.media-side { width: 320px; flex-shrink: 0; align-self: flex-start; animation: side-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
+/* Grows below the URL field while the card slides down and fades in. */
+.redirect-reveal { display: grid; animation: reveal 0.4s ease-out; }
+.redirect-reveal > div { min-height: 0; overflow: hidden; }
+@keyframes reveal {
+  from { grid-template-rows: 0fr; }
+  to { grid-template-rows: 1fr; }
+}
+.redirect-switch { animation: drop-in 0.4s ease-out; }
+@keyframes drop-in {
+  from { opacity: 0; transform: translateY(-24px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .redirect-reveal, .redirect-switch { animation: none; }
+}
+.redirect-plan { margin-top: 8px; font-size: 13px; }
+/* URL paths in tables (redirects). */
+.path-text { font-family: var(--mantine-font-family-monospace); font-size: 13px; overflow-wrap: anywhere; }
+/* Switched off: what would have been made, dimmed. */
+.redirect-plan.off { opacity: 0.45; }
+.media-side { width: 320px; flex-shrink: 0; align-self: flex-start; }
+/* The bulk pane slides in over the details pane. */
+.media-side-in { animation: side-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
 @keyframes side-in {
   from { transform: translateX(24px); opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .media-side { animation: none; }
+  .media-side-in { animation: none; }
 }
 .media-facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
 .media-facts dt { color: var(--muted); }
@@ -732,7 +835,64 @@ button.active-toggle { background: var(--accent-soft); border-color: var(--accen
 .featured-image { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border: 1px solid var(--border); background: var(--surface-2); }
 
 /* Contact forms */
-.submission.unread { border-color: var(--accent); }
+.inbox-table tr.unread td { font-weight: 600; }
+.inbox-table tr[data-selected] { background: var(--mantine-color-default-hover); }
 .submission-data { display: grid; gap: 8px; margin: 0; }
 .submission-data dt { font-size: 0.85em; color: var(--muted); }
 .submission-data dd { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ---------- Theme editor ---------- */
+
+.theme-editor { flex-direction: column; }
+.theme-editor > .notice { margin: 12px 16px 0; }
+.theme-body { flex: 1; min-height: 0; display: flex; }
+.theme-side { width: 50%; min-width: 420px; display: flex; border-right: 1px solid var(--border); background: var(--surface); }
+.theme-design { flex: 1; overflow-y: auto; padding: 16px; background: var(--bg); }
+.theme-files { width: 190px; flex-shrink: 0; overflow-y: auto; padding: 8px 6px; border-right: 1px solid var(--border); display: flex; flex-direction: column; gap: 1px; }
+.theme-file { display: flex; align-items: center; gap: 6px; width: 100%; padding: 5px 8px; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.theme-file:hover { background: var(--hover); }
+.theme-file.is-active { background: var(--accent-soft); }
+.theme-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12.5px; }
+/* Changed from the built-in theme (outline), or not saved yet (filled). */
+.theme-file-mark { width: 7px; height: 7px; flex-shrink: 0; border-radius: 50%; border: 1.5px solid var(--accent); }
+.theme-file-mark.is-draft { background: var(--accent); }
+.theme-code { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.theme-code-bar { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 8px 4px 12px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.code-editor { flex: 1; min-height: 0; }
+.code-editor .cm-editor { height: 100%; }
+.theme-preview { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
+.theme-preview-bar { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 8px 4px 12px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.theme-preview > .notice { margin: 8px; }
+.theme-frame { flex: 1; width: 100%; border: 0; background: #fff; }
+
+/* A notification target's customization (src/FormNotify.tsx). */
+.notify-custom { padding: 12px; background: var(--surface-2); border-radius: var(--mantine-radius-sm); }
+.payload-editor { border: 1px solid var(--border); border-radius: var(--mantine-radius-sm); overflow: hidden; }
+.payload-editor .cm-editor { height: auto; }
+.payload-editor :is(.cm-content, .cm-gutter) { min-height: 160px; }
+.placeholder-example { margin: 0; white-space: pre-wrap; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+/* Badges on a tab (unread, notifications on) keep the tab's pointer. */
+.mantine-Tabs-tab .mantine-Badge-root { cursor: inherit; }
+/* Payload editor on the left, placeholder buttons on the right: in one
+   column, in two side by side when there is room, or below when narrow.
+   By the customize area's own width (the sidebar may be pinned or not). */
+.notify-custom { container-type: inline-size; }
+.payload-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 220px;
+  grid-template-areas: "main values" "main fields";
+  grid-template-rows: auto 1fr;
+  gap: 12px;
+}
+.payload-main { grid-area: main; }
+.payload-main .payload-editor { flex: 1; display: flex; flex-direction: column; }
+.payload-main .payload-editor .cm-editor { flex: 1; }
+.payload-chips-values { grid-area: values; }
+.payload-chips-fields { grid-area: fields; }
+.payload-chips .mantine-Button-label { overflow: hidden; text-overflow: ellipsis; }
+@container (min-width: 960px) {
+  .payload-layout { grid-template-columns: minmax(0, 1fr) 200px 220px; grid-template-areas: "main values fields"; grid-template-rows: auto; }
+}
+@container (max-width: 560px) {
+  .payload-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "values" "fields"; }
+}

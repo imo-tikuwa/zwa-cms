@@ -9,6 +9,7 @@ import {
   Inbox,
   LogOut,
   Palette,
+  PanelLeft,
   Plus,
   Settings,
   Sparkles,
@@ -24,7 +25,8 @@ import { formsStatus, pollSubmissions } from "./lib/forms";
 import { listen } from "@tauri-apps/api/event";
 import { PostEditor } from "./PostEditor";
 import { PreviewControl, PreviewHandle } from "./PreviewControl";
-import { SidebarResizer, useSidebarWidth } from "./ui/SidebarResizer";
+import { SidebarResizer, useSidebarCollapsed, useSidebarWidth } from "./ui/SidebarResizer";
+import { RailIcon } from "./ui/RailIcon";
 import { PublishControl } from "./PublishControl";
 import { PUBLISHING } from "./lib/preview";
 import { PostList } from "./PostList";
@@ -35,15 +37,16 @@ import { Terms } from "./Terms";
 import { AiScreen } from "./AiScreen";
 import { Forms } from "./Forms";
 import { AppSettings, AppSettingsSection } from "./AppSettings";
-import { ThemeScreen } from "./ThemeScreen";
+import { ThemeScreen, hasUnsavedTheme } from "./ThemeScreen";
 import { SiteSetup } from "./SiteSetup";
-import { Badge, Button, Group, NavLink, Paper, Stack, Text, Title } from "@mantine/core";
+import { Badge, Button, Group, NavLink, Paper, Stack, Switch, Text, Title } from "@mantine/core";
 import { Alert } from "./ui/Alert";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { Menu } from "./ui/Menu";
 import { TitleBar } from "./ui/TitleBar";
 import { dismissNotice, noticeDismissed } from "./lib/notice";
-import { githubStatus } from "./lib/github";
+import { GitHubStatus, githubStatus } from "./lib/github";
+import { GitHubSetup, GitHubTokenSetup } from "./GitHubLink";
 import "./styles.css";
 
 type State = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; auth: AuthStatus; sites: SitesState };
@@ -70,6 +73,7 @@ export default function App() {
   const [dirty, setDirty] = useState(false);
   const preview = useRef<PreviewHandle>(null);
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
+  const [sidebarCollapsed, setSidebarCollapsed] = useSidebarCollapsed();
   /** Path of the post being edited, for the preview button. */
   const [editingPath, setEditingPath] = useState<string | null>(null);
   // Navigation waiting for the user to discard unsaved edits.
@@ -113,7 +117,11 @@ export default function App() {
   useEffect(() => {
     // Sent only when the app is set to quit on close (src-tauri/src/tray.rs).
     const off = listen("close-requested", () => {
-      const reasons = [...busyLabels(), ...(dirtyRef.current ? ["保存していない変更"] : [])];
+      const reasons = [
+        ...busyLabels(),
+        ...(dirtyRef.current ? ["保存していない変更"] : []),
+        ...(hasUnsavedTheme() ? ["保存していないテーマの変更"] : []),
+      ];
       if (reasons.length) setQuitReasons(reasons);
       else void quitApp();
     });
@@ -121,16 +129,15 @@ export default function App() {
   }, []);
 
   const currentSite = state.kind === "ready" ? state.sites.current_site : null;
-  // Scheduled posts are on (GitHub link). null while unknown.
-  const [scheduling, setScheduling] = useState<boolean | null>(null);
+  // Every site keeps its theme on GitHub: until it has a repository (and this
+  // PC a token for it), the site shows the setup instead.
+  const [github, setGitHub] = useState<GitHubStatus | { error: string } | null>(null);
   useEffect(() => {
-    setScheduling(null);
+    setGitHub(null);
     if (!currentSite) return;
-    githubStatus().then(
-      (s) => setScheduling(s.schedule !== null),
-      () => setScheduling(null),
-    );
+    githubStatus().then(setGitHub, (e) => setGitHub({ error: String(e) }));
   }, [currentSite]);
+  const linked = !!github && !("error" in github) && !!github.repo && !!github.schedule && github.has_token;
   // Unread contact form submissions, polled while forms are on.
   const [unread, setUnread] = useState(0);
   const [formsEnabled, setFormsEnabled] = useState(false);
@@ -138,6 +145,7 @@ export default function App() {
   const [formsJustEnabled, setFormsJustEnabled] = useState(false);
   const [inboxVersion, setInboxVersion] = useState(0);
   const seenSubmission = useRef<number | null>(null);
+  const [latestSubmission, setLatestSubmission] = useState<number | null>(null);
   useEffect(() => {
     setUnread(0);
     seenSubmission.current = null;
@@ -150,6 +158,7 @@ export default function App() {
         if (stopped) return;
         seenSubmission.current = inbox.latest_id ?? 0;
         setUnread(inbox.unread);
+        setLatestSubmission(inbox.latest_id);
       } catch {
         // Try again on the next round.
       }
@@ -236,9 +245,25 @@ export default function App() {
     content = <SiteSetup onDone={setSites} onCancel={sites.sites.length ? () => setAdding(false) : undefined} />;
   } else if (!site) {
     content = <Text c="dimmed">サイドバーの上でサイトを選んでください。</Text>;
+  } else if (!linked) {
+    const leave = {
+      site,
+      onForget: async () => setSites(await forgetSite(site.d1_database_id)),
+      onDeleted: setSites,
+    };
+    content =
+      github === null ? (
+        <Text c="dimmed">読み込み中…</Text>
+      ) : "error" in github ? (
+        <Alert level="error">{github.error}</Alert>
+      ) : !github.repo || !github.schedule ? (
+        <GitHubSetup key={site.d1_database_id} onDone={setGitHub} {...leave} />
+      ) : (
+        <GitHubTokenSetup key={site.d1_database_id} repo={github.repo} onDone={setGitHub} {...leave} />
+      );
   } else if (view.kind === "ai") {
     content = (
-      <AiScreen key={site.d1_database_id} hasKey={hasKey} onOpenAppSettings={() => setView({ kind: "app", section: "ai" })} />
+      <AiScreen key={site.d1_database_id} siteTitle={site.title} hasKey={hasKey} onOpenAppSettings={() => setView({ kind: "app", section: "ai" })} />
     );
   } else if (view.kind === "forms") {
     content = (
@@ -247,11 +272,12 @@ export default function App() {
         onCreatePage={(formId) => setView({ kind: "edit", type: "page", id: null, formId })}
         onOpenPage={(id) => setView({ kind: "edit", type: "page", id })}
         onInboxChange={() => setInboxVersion((v) => v + 1)}
+        latestSubmission={latestSubmission}
         onDirtyChange={setDirty}
       />
     );
   } else if (view.kind === "theme") {
-    content = <ThemeScreen key={site.d1_database_id} onChanged={() => preview.current?.refresh()} />;
+    content = <ThemeScreen key={site.d1_database_id} siteId={site.d1_database_id} onChanged={() => preview.current?.refresh()} />;
   } else if (view.kind === "media") {
     content = <MediaLibrary key={site.d1_database_id} />;
   } else if (view.kind === "terms") {
@@ -261,9 +287,7 @@ export default function App() {
       <PostList
         key={site.d1_database_id}
         type={view.type}
-        scheduling={scheduling}
         onOpen={(id) => setView({ kind: "edit", type: view.type, id })}
-        onOpenGitHub={() => setView({ kind: "site", section: "github" })}
       />
     );
   } else if (view.kind === "edit") {
@@ -273,7 +297,6 @@ export default function App() {
         type={view.type}
         id={view.id}
         initialFormId={view.formId ?? null}
-        scheduling={scheduling}
         onClose={() => setView({ kind: "list", type: view.type })}
         onDirtyChange={setDirty}
         onSaved={() => preview.current?.refresh()}
@@ -287,7 +310,6 @@ export default function App() {
         key={view.section ?? ""}
         site={site}
         initialSection={view.section}
-        onGitHubChange={(s) => setScheduling(s.schedule !== null)}
         onTitleChange={(title) =>
           setSites({ ...sites, sites: sites.sites.map((x) => (x.d1_database_id === site.d1_database_id ? { ...x, title } : x)) })
         }
@@ -314,10 +336,13 @@ export default function App() {
     ...(formsEnabled
       ? [{ key: "forms", label: "問い合わせ", icon: <Inbox size={16} />, view: { kind: "forms" } as View, count: unread }]
       : []),
-    { key: "ai", label: "AI", icon: <Sparkles size={16} />, view: { kind: "ai" } as View },
+    { key: "ai", label: "AI アシスタント", icon: <Sparkles size={16} />, view: { kind: "ai" } as View },
     { key: "site", label: "サイト情報", icon: <Settings size={16} />, view: { kind: "site" } as View },
   ];
   const activeNav = view.kind === "list" || view.kind === "edit" ? view.type : view.kind;
+  // Folded only when there is a menu to fold.
+  const hasMenu = !!site && !adding && linked;
+  const rail = sidebarCollapsed && hasMenu;
 
   return (
     <div className="app">
@@ -326,7 +351,12 @@ export default function App() {
         onOpenSettings={() => setView({ kind: "app", section: view.kind === "app" ? view.section : "window" })}
       />
       <div className="shell">
-        <aside className="sidebar" style={{ width: sidebarWidth }}>
+        {/* Folded: icons only, opening over the screen while the pointer is on it. */}
+        {rail && <div className="sidebar-rail-space" />}
+        <aside
+          className={`sidebar${rail ? " is-rail" : ""}`}
+          style={rail ? ({ "--sidebar-open": `${sidebarWidth}px` } as React.CSSProperties) : { width: sidebarWidth }}
+        >
           {account && sites.sites.length > 0 && (
             <div className="sidebar-section">
               <Menu
@@ -351,13 +381,14 @@ export default function App() {
               />
             </div>
           )}
+          {/* Nothing to open until a site is chosen and set up. */}
           <nav className="nav">
-            {navItems.map((item) => (
+            {site && !adding && linked && navItems.map((item) => (
               <NavLink
                 key={item.key}
                 component="button"
                 label={item.label}
-                leftSection={item.icon}
+                leftSection={<RailIcon icon={item.icon} count={item.count} />}
                 rightSection={
                   item.count ? (
                     <Badge size="sm" circle>
@@ -365,15 +396,14 @@ export default function App() {
                     </Badge>
                   ) : undefined
                 }
-                active={!adding && activeNav === item.key}
+                active={activeNav === item.key}
                 className={item.key === "forms" && formsJustEnabled ? "nav-new" : undefined}
-                disabled={!site || adding}
                 onClick={() => setView(item.view)}
               />
             ))}
           </nav>
           <div className="sidebar-bottom">
-            {site && !adding && (
+            {site && !adding && linked && (
               <Stack className="sidebar-section" gap="sm">
                 <PreviewControl key={site.d1_database_id} ref={preview} path={view.kind === "edit" ? editingPath : null} />
                 <PublishControl key={`publish-${site.d1_database_id}`} />
@@ -407,15 +437,27 @@ export default function App() {
                 ]}
               />
             </div>
+            {hasMenu && (
+              <div className="sidebar-pin">
+                <NavLink
+                  component="button"
+                  label="固定表示"
+                  title="サイドバーを開いたままにします。オフにすると、カーソルが離れたときにアイコンだけにたたみます"
+                  leftSection={<PanelLeft size={16} />}
+                  rightSection={<Switch size="xs" checked={!sidebarCollapsed} readOnly tabIndex={-1} style={{ pointerEvents: "none" }} />}
+                  onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+                />
+              </div>
+            )}
           </div>
         </aside>
-        <SidebarResizer width={sidebarWidth} onChange={setSidebarWidth} />
+        {!rail && <SidebarResizer width={sidebarWidth} onChange={setSidebarWidth} />}
         <main className="content">
           {site && hasKey === false && !keyNoticeHidden && view.kind !== "app" && view.kind !== "ai" && (
             <Alert
               compact
               level="info"
-              title="AI 機能を使うには、Claude の API キーを登録します"
+              title="AI アシスタントを使うには、Claude の API キーを登録します"
               onClose={() => {
                 dismissKeyNotice(false);
                 setKeyNoticeHidden(true);

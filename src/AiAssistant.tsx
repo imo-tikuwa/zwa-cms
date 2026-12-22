@@ -28,34 +28,17 @@ import {
   getAiSettings,
   newRequestId,
   runAi,
+  aiSiteEnabled,
 } from "./lib/ai";
 import { listCategories, listTags, saveTag, suggestSlug } from "./lib/taxonomy";
 import { MessageText } from "./ui/CopyButton";
 
-const FIELD_BUTTONS_KEY = "zwa.ai.fieldButtons";
-
-/** Field ✨ buttons can be hidden per machine (to avoid accidental calls). */
-export function fieldButtonsEnabled() {
-  try {
-    return localStorage.getItem(FIELD_BUTTONS_KEY) !== "off";
-  } catch {
-    return true;
-  }
-}
-export function setFieldButtonsEnabled(on: boolean) {
-  try {
-    localStorage.setItem(FIELD_BUTTONS_KEY, on ? "on" : "off");
-  } catch {
-    // Not fatal.
-  }
-}
-
-/** Whether an API key is registered. */
+/** A key on this PC, and AI not turned off for this site. */
 export function useAiAvailable() {
   const [available, setAvailable] = useState(false);
   useEffect(() => {
-    aiStatus()
-      .then((s) => setAvailable(s.has_key))
+    Promise.all([aiStatus(), aiSiteEnabled()])
+      .then(([s, enabled]) => setAvailable(s.has_key && enabled))
       .catch(() => setAvailable(false));
   }, []);
   return available;
@@ -579,7 +562,7 @@ export function DraftDialog({ onDone, onClose }: { onDone: (d: Draft) => void; o
       <Stack gap="md">
         <Textarea
           label="テーマ・メモ"
-          description="箇条書きのメモでも構いません。タイトル・本文・抜粋・タグの案を作り、この記事に入れます（保存はされません）。"
+          description="箇条書きのメモでも構いません。タイトル・本文・抜粋・タグの案を作り、この記事に入れます。保存はしません。"
           autosize
           minRows={8}
           value={brief}

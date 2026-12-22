@@ -34,7 +34,7 @@ export function LockGate({ children }: { children: ReactNode }) {
   useEffect(refresh, [refresh]);
   useEffect(() => onLockChange(refresh), [refresh]);
 
-  // With quit_on_close, App handles the close button; before it is mounted
+  // Without keep_in_tray, App handles the close button; before it is mounted
   // (locked at startup) nothing is open, so just quit.
   useEffect(() => {
     if (opened) return;

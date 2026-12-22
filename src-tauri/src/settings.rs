@@ -14,13 +14,11 @@ pub struct Settings {
     pub sites: Vec<Site>,
     /// D1 database ID of the site being edited.
     pub current_site: Option<String>,
-    /// Local theme working folder per site (D1 database ID -> path). Used
-    /// by the preview only; publishing always uses the theme saved in R2.
+    /// Stay in the tray when the window is closed, instead of quitting.
+    /// Off by default (until 2026-11-02 it was the default, as the inverse
+    /// `quit_on_close`, which is now ignored).
     #[serde(default)]
-    pub theme_dev_dirs: std::collections::BTreeMap<String, String>,
-    /// Quit when the window is closed, instead of staying in the tray.
-    #[serde(default)]
-    pub quit_on_close: bool,
+    pub keep_in_tray: bool,
     /// No desktop notification when AI or publishing finishes while the
     /// window is hidden.
     #[serde(default, alias = "ai_notify_off")]

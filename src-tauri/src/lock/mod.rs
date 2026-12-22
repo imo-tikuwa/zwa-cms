@@ -79,7 +79,11 @@ fn derive(signature: &[u8]) -> [u8; 32] {
 
 /// The keychain entries the lock protects.
 fn entries() -> Result<Vec<keyring::Entry>> {
-    Ok(vec![crate::credential::entry()?, crate::ai::anthropic::entry()?])
+    Ok(vec![
+        crate::credential::entry()?,
+        crate::ai::anthropic::entry()?,
+        crate::github::token::entry()?,
+    ])
 }
 
 fn read(entry: &keyring::Entry) -> Result<Option<String>> {

@@ -1,0 +1,220 @@
+//! The site's theme, kept in `theme/` of its GitHub repository and read and
+//! written with the Git Data API (no local clone). Files there override the
+//! built-in theme's; `theme/README.md` is the guide and is not a theme file.
+//!
+//! Saving makes one commit for all changed files. It is refused when
+//! `theme/` changed on GitHub since it was read (e.g. a push from VS Code),
+//! so neither side's edits are lost.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use reqwest::Method;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tauri::{AppHandle, Manager};
+
+use super::client::{GitHub, str_field};
+use super::{keys, setting, token};
+use crate::db::Db;
+use crate::error::{Error, Result};
+
+const DIR: &str = "theme";
+const GUIDE: &str = "README.md";
+const MAX_FILES: usize = 300;
+
+/// The theme as read from the repository.
+#[derive(Serialize)]
+pub struct Snapshot {
+    /// The commit it was read from; passed back when saving.
+    pub head: String,
+    /// Path (below `theme/`) to contents.
+    #[serde(skip)]
+    pub files: BTreeMap<String, Vec<u8>>,
+}
+
+pub struct Repo {
+    gh: GitHub,
+    name: String,
+    branch: String,
+}
+
+impl Repo {
+    pub async fn open(db: &Db) -> Result<Self> {
+        let name = setting(db, keys::REPO)
+            .await?
+            .ok_or_else(|| Error::Invalid("このサイトは GitHub のリポジトリと連携していません".into()))?;
+        let branch = setting(db, keys::BRANCH).await?.unwrap_or_else(|| "main".into());
+        Ok(Self {
+            gh: GitHub::new(&token::require(&db.site.d1_database_id)?),
+            name,
+            branch,
+        })
+    }
+
+    async fn get(&self, path: &str) -> Result<Value> {
+        self.gh.call(Method::GET, &format!("/repos/{}{path}", self.name), None).await
+    }
+
+    async fn post(&self, path: &str, body: Value) -> Result<Value> {
+        self.gh.call(Method::POST, &format!("/repos/{}{path}", self.name), Some(body)).await
+    }
+
+    async fn head(&self) -> Result<String> {
+        let r = self.get(&format!("/git/ref/heads/{}", self.branch)).await?;
+        r["object"]["sha"]
+            .as_str()
+            .map(String::from)
+            .ok_or_else(|| Error::Invalid("GitHub の応答にコミットがありません".into()))
+    }
+
+    /// The commit's root tree and its `theme` subtree (None when there is no `theme/`).
+    async fn trees(&self, commit: &str) -> Result<(String, Option<String>)> {
+        let c = self.get(&format!("/git/commits/{commit}")).await?;
+        let root = str_field(&c["tree"], "sha")?;
+        let t = self.get(&format!("/git/trees/{root}")).await?;
+        let theme = t["tree"].as_array().and_then(|entries| {
+            entries
+                .iter()
+                .find(|e| e["path"] == DIR && e["type"] == "tree")
+                .and_then(|e| e["sha"].as_str().map(String::from))
+        });
+        Ok((root, theme))
+    }
+}
+
+fn blob_cache(app: &AppHandle) -> Result<PathBuf> {
+    Ok(app.path().app_cache_dir()?.join("github-blobs"))
+}
+
+/// Blobs never change for a SHA, so they are cached on disk.
+async fn blob(app: &AppHandle, repo: &Repo, sha: &str) -> Result<Vec<u8>> {
+    let path = blob_cache(app)?.join(sha);
+    if let Ok(bytes) = std::fs::read(&path) {
+        return Ok(bytes);
+    }
+    let b = repo.get(&format!("/git/blobs/{sha}")).await?;
+    let content: String = str_field(&b, "content")?.split_whitespace().collect();
+    let bytes = STANDARD
+        .decode(content)
+        .map_err(|_| Error::Invalid(format!("GitHub の blob {sha} を読み取れません")))?;
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    std::fs::write(&path, &bytes)?;
+    Ok(bytes)
+}
+
+/// Reads `theme/` at the branch's latest commit.
+pub async fn load(app: &AppHandle, db: &Db) -> Result<Snapshot> {
+    let repo = Repo::open(db).await?;
+    let head = repo.head().await?;
+    let (_, theme) = repo.trees(&head).await?;
+    let mut files = BTreeMap::new();
+    if let Some(tree) = theme {
+        let t = repo.get(&format!("/git/trees/{tree}?recursive=1")).await?;
+        if t["truncated"] == true {
+            return Err(Error::Invalid("theme/ のファイルが多すぎて読み込めません".into()));
+        }
+        for e in t["tree"].as_array().into_iter().flatten() {
+            let path = str_field(e, "path")?;
+            // As `zwa_core::theme::read_dir` (the CLI reads the checkout with it).
+            let skipped = path.split('/').any(|p| p.starts_with('.'))
+                || path.rsplit('/').next().is_some_and(|n| n.eq_ignore_ascii_case(GUIDE));
+            if e["type"] != "blob" || skipped {
+                continue;
+            }
+            files.insert(path, blob(app, &repo, &str_field(e, "sha")?).await?);
+            if files.len() > MAX_FILES {
+                return Err(Error::Invalid(format!("theme/ のファイル数が多すぎます（上限 {MAX_FILES}）")));
+            }
+        }
+    }
+    log::info!("theme: read {} files from {} at {head}", files.len(), repo.name);
+    Ok(Snapshot { head, files })
+}
+
+/// A change to one file below `theme/`: new contents, or None to delete it.
+#[derive(Deserialize)]
+pub struct Change {
+    pub path: String,
+    /// Base64, so images can be saved too.
+    pub content: Option<String>,
+}
+
+fn check_path(path: &str) -> Result<()> {
+    let ok = !path.is_empty()
+        && !path.rsplit('/').next().is_some_and(|n| n.eq_ignore_ascii_case(GUIDE))
+        && !path.starts_with('/')
+        && path
+            .split('/')
+            .all(|p| !p.is_empty() && p != "." && p != ".." && !p.starts_with('.'));
+    if ok {
+        Ok(())
+    } else {
+        Err(Error::Invalid(format!("テーマのファイル名に使えません: {path}")))
+    }
+}
+
+/// Commits `changes` on top of the branch. `base` is the commit the editor
+/// read; if `theme/` changed on GitHub since then, nothing is saved.
+/// Returns the new commit.
+pub async fn save(db: &Db, base: &str, changes: &[Change], message: &str) -> Result<String> {
+    if changes.is_empty() {
+        return Err(Error::Invalid("保存する変更がありません".into()));
+    }
+    let repo = Repo::open(db).await?;
+    let head = repo.head().await?;
+    let (root, theme_now) = repo.trees(&head).await?;
+    if head != base {
+        let (_, theme_then) = repo.trees(base).await?;
+        if theme_now != theme_then {
+            return Err(Error::Invalid(
+                "GitHub の theme/ が、読み込んだ後に変更されています（別の PC や VS Code からの push など）。読み込み直してから、もう一度編集してください".into(),
+            ));
+        }
+    }
+
+    let mut entries = Vec::new();
+    for c in changes {
+        check_path(&c.path)?;
+        let path = format!("{DIR}/{}", c.path);
+        let sha = match &c.content {
+            Some(content) => {
+                let b = repo.post("/git/blobs", json!({ "content": content, "encoding": "base64" })).await?;
+                json!(str_field(&b, "sha")?)
+            }
+            None => Value::Null,
+        };
+        entries.push(json!({ "path": path, "mode": "100644", "type": "blob", "sha": sha }));
+    }
+    let tree = repo.post("/git/trees", json!({ "base_tree": root, "tree": entries })).await?;
+    let commit = repo
+        .post(
+            "/git/commits",
+            json!({ "message": message, "tree": str_field(&tree, "sha")?, "parents": [head] }),
+        )
+        .await?;
+    let sha = str_field(&commit, "sha")?;
+    // Not forced: a push between reading the head and here makes this fail
+    // instead of dropping that push.
+    repo.gh
+        .call(
+            Method::PATCH,
+            &format!("/repos/{}/git/refs/heads/{}", repo.name, repo.branch),
+            Some(json!({ "sha": sha, "force": false })),
+        )
+        .await?;
+    log::info!("theme: committed {} change(s) to {} as {sha}", changes.len(), repo.name);
+    Ok(sha)
+}
+
+/// When `theme/` last changed on the branch (ISO 8601), for the count of
+/// changes not on the site yet. None when it has never had a commit.
+pub async fn last_changed(db: &Db) -> Result<Option<String>> {
+    let repo = Repo::open(db).await?;
+    let commits = repo
+        .get(&format!("/commits?sha={}&path={DIR}&per_page=1", repo.branch))
+        .await?;
+    Ok(commits[0]["commit"]["committer"]["date"].as_str().map(String::from))
+}

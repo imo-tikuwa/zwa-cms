@@ -1,19 +1,24 @@
-//! System tray: closing the window hides it to the tray so the preview
-//! server and AI requests keep running. "終了" in the tray menu quits the
-//! app. With `quit_on_close`, closing quits instead (after the UI confirms
-//! that nothing is in progress) and the tray icon is hidden.
+//! System tray: with `keep_in_tray`, closing the window hides it to the
+//! tray so the preview server and AI requests keep running, and "終了" in
+//! the tray menu quits the app. Otherwise (the default) closing quits
+//! (after the UI confirms that nothing is in progress) and the tray icon is
+//! hidden.
 
 use serde::{Deserialize, Serialize};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
+use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_notification::NotificationExt;
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::settings;
 
 const TRAY_ID: &str = "main";
-/// Sent to the UI when the window is closed with `quit_on_close`.
+/// Passed when Windows starts the app at sign-in (registered from the app
+/// settings, only together with `keep_in_tray`).
+pub const AUTOSTART_ARG: &str = "--autostart";
+/// Sent to the UI when the window is closed without `keep_in_tray`.
 const EVENT_CLOSE_REQUESTED: &str = "close-requested";
 
 pub fn show_main(app: &AppHandle) {
@@ -54,12 +59,17 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let tray = tray.build(app)?;
     if quit_on_close(app) {
         tray.set_visible(false)?;
+    } else if std::env::args().any(|a| a == AUTOSTART_ARG)
+        && let Some(window) = app.get_webview_window("main")
+    {
+        log::info!("started at sign-in; staying in the tray");
+        window.hide()?;
     }
     Ok(())
 }
 
 fn quit_on_close(app: &AppHandle) -> bool {
-    settings::load(app).is_ok_and(|s| s.quit_on_close)
+    !settings::load(app).is_ok_and(|s| s.keep_in_tray)
 }
 
 /// Hide the main window instead of closing it, or let the UI decide
@@ -93,7 +103,11 @@ pub fn notify_if_hidden(app: &AppHandle, title: &str, body: &str) {
 
 #[derive(Serialize, Deserialize)]
 pub struct WindowPrefs {
-    quit_on_close: bool,
+    keep_in_tray: bool,
+    /// Start in the tray when signing in to Windows. The OS registration
+    /// is the source of truth; only with `keep_in_tray`.
+    #[serde(default)]
+    autostart: bool,
     notify_off: bool,
     #[serde(default)]
     sound_off: bool,
@@ -103,7 +117,8 @@ pub struct WindowPrefs {
 pub fn window_prefs_get(app: AppHandle) -> Result<WindowPrefs> {
     let s = settings::load(&app)?;
     Ok(WindowPrefs {
-        quit_on_close: s.quit_on_close,
+        keep_in_tray: s.keep_in_tray,
+        autostart: app.autolaunch().is_enabled().unwrap_or(false),
         notify_off: s.notify_off,
         sound_off: s.sound_off,
     })
@@ -112,12 +127,19 @@ pub fn window_prefs_get(app: AppHandle) -> Result<WindowPrefs> {
 #[tauri::command]
 pub fn window_prefs_set(app: AppHandle, prefs: WindowPrefs) -> Result<()> {
     let mut s = settings::load(&app)?;
-    s.quit_on_close = prefs.quit_on_close;
+    s.keep_in_tray = prefs.keep_in_tray;
     s.notify_off = prefs.notify_off;
     s.sound_off = prefs.sound_off;
     settings::save(&app, &s)?;
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        tray.set_visible(!prefs.quit_on_close)?;
+        tray.set_visible(prefs.keep_in_tray)?;
+    }
+    // Started without a window, the app needs the tray to be reachable.
+    let autostart = prefs.autostart && prefs.keep_in_tray;
+    let launch = app.autolaunch();
+    if autostart != launch.is_enabled().unwrap_or(false) {
+        let done = if autostart { launch.enable() } else { launch.disable() };
+        done.map_err(|e| Error::Invalid(format!("スタートアップの登録を変更できませんでした: {e}")))?;
     }
     Ok(())
 }

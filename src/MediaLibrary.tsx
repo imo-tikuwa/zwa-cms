@@ -10,7 +10,7 @@ import {
   updateMedia,
   uploadMedia,
 } from "./lib/media";
-import { Box, Button, Checkbox, CloseButton, Code, Group, Paper, Stack, Text, TextInput, UnstyledButton } from "@mantine/core";
+import { Box, Button, Checkbox, CloseButton, Code, Group, Paper, Skeleton, Stack, Text, TextInput, UnstyledButton } from "@mantine/core";
 import { File as FileIcon, Trash2, Upload } from "lucide-react";
 import { Alert } from "./ui/Alert";
 import { toast } from "./ui/Toast";
@@ -123,7 +123,7 @@ export function MediaLibrary({ onPick, onClose }: Props) {
           }}
         />
         <Text size="sm" c="dimmed">
-          ファイルをこの画面にドラッグ＆ドロップしてもアップロードできます（1 ファイル 25MB まで）。
+          ファイルをこの画面にドラッグ＆ドロップしてもアップロードできます。1 ファイル 25MB までです。
           {onPick ? " 選んで「挿入」を押すか、ダブルクリックします。" : " 左上のチェックで複数選んで、まとめて削除できます。"}
         </Text>
         {error && <Alert level="error">{error}</Alert>}
@@ -185,7 +185,7 @@ export function MediaLibrary({ onPick, onClose }: Props) {
       )}
       {/* Ticked files take the details pane: what is selected, and what to do with it. */}
       {bulk && checked.size > 0 && items && (
-        <Paper component="aside" className="media-side" withBorder radius="md" p="md">
+        <Paper component="aside" className="media-side media-side-in" withBorder radius="md" p="md">
           <Stack gap="md">
             <Group justify="space-between" wrap="nowrap">
               <Text fw={700}>{checked.size} 件を選択中</Text>
@@ -219,6 +219,8 @@ export function MediaLibrary({ onPick, onClose }: Props) {
           </Stack>
         </Paper>
       )}
+      {/* Kept in place before anything is chosen, so choosing doesn't shift the grid. */}
+      {!selected && !(bulk && checked.size > 0) && <MediaDetailsPlaceholder />}
       {selected && !(bulk && checked.size > 0) && (
         <MediaDetails
           key={selected.id}
@@ -235,6 +237,27 @@ export function MediaLibrary({ onPick, onClose }: Props) {
         />
       )}
     </div>
+  );
+}
+
+/** The details pane's shape, shown until a file is chosen. */
+function MediaDetailsPlaceholder() {
+  return (
+    <Paper component="aside" className="media-side" withBorder radius="md" p="md" aria-hidden>
+      <Stack gap="md">
+        <Skeleton height={160} animate={false} />
+        <Text size="sm" c="dimmed" ta="center">
+          ファイルを選ぶと、ここに詳細が出ます。
+        </Text>
+        <Stack gap={8}>
+          {[70, 90, 50, 60].map((w, i) => (
+            <Skeleton key={i} height={10} width={`${w}%`} animate={false} />
+          ))}
+        </Stack>
+        <Skeleton height={36} animate={false} />
+        <Skeleton height={36} animate={false} />
+      </Stack>
+    </Paper>
   );
 }
 

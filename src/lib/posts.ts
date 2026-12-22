@@ -59,6 +59,8 @@ export type Post = {
   form_id: number | null;
   /** Public path (`/media/...`) of the featured image, for display. */
   featured_image: string | null;
+  /** URL on the site as of the last publish (set by publishing). */
+  live_path: string | null;
 };
 
 export type PostInput = Omit<Post, "id" | "updated_at"> & {
@@ -93,6 +95,7 @@ export const newPost = (type: PostType): PostInput => ({
   author_id: null,
   form_id: null,
   featured_image: null,
+  live_path: null,
 });
 
 export const formatDate = (iso: string | null) =>

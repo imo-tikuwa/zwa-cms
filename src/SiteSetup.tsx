@@ -59,7 +59,7 @@ function CreateForm({ onDone }: Props) {
   };
 
   return (
-    <Card title="新しいサイトを作る" description="Cloudflare に、このサイト用の D1 データベースと R2 バケットを作ります。" onSubmit={submit}>
+    <Card title="新しいサイトを作る" description="Cloudflare に、このサイト用の D1 データベースと R2 バケットを作ります。続けて、テーマを置く GitHub のリポジトリを用意します。" onSubmit={submit}>
       <TextInput
         label="サイト名"
         description="サイトのタイトルとして表示されます。日本語も使えます。"

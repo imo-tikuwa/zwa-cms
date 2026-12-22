@@ -22,8 +22,12 @@ use tauri::AppHandle;
 
 use crate::db::{Db, NOW};
 use crate::error::{Error, Result};
+use client::{GitHub, api_error, str_field};
 
-const API: &str = "https://api.github.com";
+mod client;
+pub mod theme;
+pub mod token;
+
 const WORKFLOW: &str = "zwa-publish.yml";
 const SCHEDULE_JS: &str = include_str!("schedule.js");
 const CRON: &str = "*/5 * * * *";
@@ -31,7 +35,7 @@ const COMPATIBILITY_DATE: &str = "2025-09-01";
 
 /// `settings` keys (D1). `github.dispatched_at` / `github.dispatch_count` /
 /// `github.dispatch_error` are written by the scheduler Worker.
-mod keys {
+pub(crate) mod keys {
     pub const REPO: &str = "github.repo";
     pub const BRANCH: &str = "github.branch";
     pub const CF_TOKEN_ID: &str = "github.cf_token_id";
@@ -43,74 +47,14 @@ mod keys {
 /// Shown in the app when the user's Cloudflare token cannot make tokens.
 pub const TOKENS_PERMISSION: &str = "Account · Account API Tokens · Edit";
 
-struct GitHub {
-    http: reqwest::Client,
-    token: String,
-}
-
-impl GitHub {
-    fn new(token: &str) -> Self {
-        Self {
-            http: reqwest::Client::new(),
-            token: token.trim().to_string(),
-        }
-    }
-
-    async fn send(&self, method: Method, path: &str, body: Option<Value>) -> Result<(StatusCode, Value)> {
-        let mut req = self
-            .http
-            .request(method, format!("{API}{path}"))
-            .bearer_auth(&self.token)
-            .header("accept", "application/vnd.github+json")
-            .header("x-github-api-version", "2022-11-28")
-            .header("user-agent", "zwa-cms");
-        if let Some(body) = body {
-            req = req.json(&body);
-        }
-        let res = req.send().await?;
-        let status = res.status();
-        let text = res.text().await?;
-        let value = if text.is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_str(&text).unwrap_or(Value::String(text))
-        };
-        Ok((status, value))
-    }
-
-    /// Like `send`, but any status other than 2xx is an error.
-    async fn call(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
-        let (status, value) = self.send(method, path, body).await?;
-        if status.is_success() {
-            Ok(value)
-        } else {
-            Err(api_error(status, &value))
-        }
-    }
-}
-
-fn api_error(status: StatusCode, body: &Value) -> Error {
-    let message = body
-        .get("message")
-        .and_then(Value::as_str)
-        .map(String::from)
-        .unwrap_or_else(|| body.to_string());
-    Error::Invalid(format!("GitHub API エラー（HTTP {status}）: {message}"))
-}
-
-fn str_field(v: &Value, key: &str) -> Result<String> {
-    v.get(key)
-        .and_then(Value::as_str)
-        .map(String::from)
-        .ok_or_else(|| Error::Invalid(format!("GitHub の応答に {key} がありません")))
-}
-
 #[derive(Serialize)]
 pub struct GitHubStatus {
     /// `owner/name` when linked.
     repo: Option<String>,
     /// Name of the scheduler Worker when scheduled posts are on.
     schedule: Option<String>,
+    /// This PC has a token for the repository (to save the theme).
+    has_token: bool,
     /// The site has been published (the scheduler needs that first).
     published: bool,
     /// Forms are on: the Actions token also needs Turnstile.
@@ -122,7 +66,7 @@ pub struct GitHubStatus {
     can_make_tokens: Option<bool>,
 }
 
-async fn setting(db: &Db, key: &str) -> Result<Option<String>> {
+pub(crate) async fn setting(db: &Db, key: &str) -> Result<Option<String>> {
     Ok(db.d1().setting(key).await?.filter(|v| !v.is_empty()))
 }
 
@@ -146,6 +90,7 @@ async fn link_status(db: &Db) -> Result<GitHubStatus> {
         None
     };
     Ok(GitHubStatus {
+        has_token: repo.is_some() && token::load(&db.site.d1_database_id)?.is_some(),
         repo,
         can_make_tokens,
         schedule: setting(db, keys::SCHEDULE).await?,
@@ -186,7 +131,7 @@ pub async fn github_check_token(token: String) -> Result<TokenCheck> {
     let gh = GitHub::new(&token);
     let res = gh
         .http
-        .get(format!("{API}/user"))
+        .get(format!("{}/user", client::API))
         .bearer_auth(&gh.token)
         .header("accept", "application/vnd.github+json")
         .header("x-github-api-version", "2022-11-28")
@@ -370,6 +315,8 @@ pub async fn github_link(app: AppHandle, token: String, repo: String) -> Result<
         )));
     }
 
+    check_contents(&gh, &full_name).await?;
+
     let cf_token = create_actions_token(&db, &full_name).await?;
     put_secret(&gh, &full_name, &key, "CLOUDFLARE_API_TOKEN", &cf_token).await?;
     put_secret(&gh, &full_name, &key, "CLOUDFLARE_ACCOUNT_ID", &db.site.account_id).await?;
@@ -414,28 +361,71 @@ pub async fn github_link(app: AppHandle, token: String, repo: String) -> Result<
     set_setting(&db, keys::REPO, &full_name).await?;
     set_setting(&db, keys::BRANCH, &branch).await?;
     set_setting(&db, keys::SCHEDULE, &name).await?;
+    token::save(&db.site.d1_database_id, &gh.token)?;
     log::info!("github: linked {full_name}");
     link_status(&db).await
 }
-/// Undoes the link: removes the scheduler Worker and the Actions token,
-/// and forgets the repository. The repository itself is left on GitHub.
+/// The token can write files (needed to save the theme). Makes a blob no
+/// commit refers to, which GitHub cleans up.
+async fn check_contents(gh: &GitHub, repo: &str) -> Result<()> {
+    let (status, body) = gh
+        .send(
+            Method::POST,
+            &format!("/repos/{repo}/git/blobs"),
+            Some(json!({ "content": "", "encoding": "utf-8" })),
+        )
+        .await?;
+    if status.is_success() {
+        Ok(())
+    } else {
+        Err(Error::Invalid(format!(
+            "{}\nトークンに Contents（Read and write）の権限があるか確認してください",
+            api_error(status, &body)
+        )))
+    }
+}
+
+/// Registers a token on this PC for a site linked from another PC (or a
+/// new token after the old one was revoked). The secrets and the scheduler
+/// Worker are left as they are.
 #[tauri::command]
-pub async fn github_unlink(app: AppHandle) -> Result<GitHubStatus> {
+pub async fn github_set_token(app: AppHandle, token: String) -> Result<GitHubStatus> {
     let db = Db::open(&app)?;
+    let repo = setting(&db, keys::REPO)
+        .await?
+        .ok_or_else(|| Error::Invalid("このサイトは GitHub のリポジトリと連携していません".into()))?;
+    let gh = GitHub::new(&token);
+    let (status, body) = gh.send(Method::GET, &format!("/repos/{repo}"), None).await?;
+    if !status.is_success() {
+        return Err(Error::Invalid(format!(
+            "{repo} を読めません。トークンの Repository access に {repo} が入っているか確認してください（{}）",
+            api_error(status, &body)
+        )));
+    }
+    check_contents(&gh, &repo).await?;
+    token::save(&db.site.d1_database_id, &gh.token)?;
+    log::info!("github: token registered for {repo}");
+    link_status(&db).await
+}
+
+/// Undoes the link when the site is deleted: removes the scheduler Worker
+/// and the Actions token, and this PC's GitHub token. The repository and
+/// the token on GitHub are left alone.
+pub async fn unlink(db: &Db) -> Result<()> {
     let account = &db.site.account_id;
-    if let Some(name) = setting(&db, keys::SCHEDULE).await? {
-        match cf_delete(&db, &format!("/accounts/{account}/workers/scripts/{name}")).await {
+    if let Some(name) = setting(db, keys::SCHEDULE).await? {
+        match cf_delete(db, &format!("/accounts/{account}/workers/scripts/{name}")).await {
             // 10007: already gone.
             Err(Error::Cloudflare(m)) if !m.contains("10007") => return Err(Error::Cloudflare(m)),
             _ => {}
         }
     }
-    if let Some(id) = setting(&db, keys::CF_TOKEN_ID).await?
-        && let Err(e) = cf_delete(&db, &format!("/accounts/{account}/tokens/{id}")).await
+    if let Some(id) = setting(db, keys::CF_TOKEN_ID).await?
+        && let Err(e) = cf_delete(db, &format!("/accounts/{account}/tokens/{id}")).await
     {
         log::warn!("github: could not delete the Actions token {id}: {e}");
     }
-    db.query("DELETE FROM settings WHERE key LIKE 'github.%'", &[]).await?;
+    token::delete(&db.site.d1_database_id)?;
     log::info!("github: unlinked");
-    link_status(&db).await
+    Ok(())
 }

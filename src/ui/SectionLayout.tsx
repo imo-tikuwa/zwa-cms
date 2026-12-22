@@ -13,11 +13,13 @@ type Props<K extends string> = {
   onSelect: (key: K) => void;
   /** Shown above both columns (e.g. a notice that concerns every section). */
   notice?: ReactNode;
+  /** Only the title and notice (the sections don't apply right now). */
+  collapsed?: boolean;
   children: ReactNode;
 };
 
 /** Settings-style screen: section menu on the left, the section's cards on the right. */
-export function SectionLayout<K extends string>({ title, description, sections, active, onSelect, notice, children }: Props<K>) {
+export function SectionLayout<K extends string>({ title, description, sections, active, onSelect, notice, collapsed, children }: Props<K>) {
   return (
     <div className="settings-layout">
       <Stack gap={4}>
@@ -29,6 +31,7 @@ export function SectionLayout<K extends string>({ title, description, sections, 
         )}
       </Stack>
       {notice}
+      {!collapsed && (
       <div className="settings-body">
         <nav className="settings-nav">
           {sections.map((s) => (
@@ -44,6 +47,7 @@ export function SectionLayout<K extends string>({ title, description, sections, 
         </nav>
         <Stack gap="lg">{children}</Stack>
       </div>
+      )}
     </div>
   );
 }

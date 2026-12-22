@@ -1,11 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ActionIcon, Badge, Button, Group, Modal, Stack, Text, Tooltip } from "@mantine/core";
 import { CircleCheck, ExternalLink, Rocket } from "lucide-react";
-import { PublishResult, publishSite } from "./lib/preview";
+import { PublishResult, publishSite, publishedUrl } from "./lib/preview";
 import { playSound } from "./lib/app";
 import { Alert } from "./ui/Alert";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
+import { PublishOverlay } from "./ui/PublishOverlay";
+import { RailIcon } from "./ui/RailIcon";
 import { notifyPublishStatusChange, usePublishStatus } from "./lib/publishStatus";
 
 /** Builds the site without drafts and uploads it to Cloudflare Workers. */
@@ -16,6 +18,9 @@ export function PublishControl() {
   /** The finished publish, shown in a dialog until closed. */
   const [result, setResult] = useState<{ ok: PublishResult } | { error: string } | null>(null);
   const status = usePublishStatus();
+  useEffect(() => {
+    publishedUrl().then(setUrl, (err) => console.warn("published_url", err));
+  }, []);
   const pending = status?.pending ?? [];
   const count = pending.length + (status?.settings_changed ? 1 : 0);
   const pendingList = [
@@ -49,23 +54,32 @@ export function PublishControl() {
           multiline
           w={260}
           position="right"
-          disabled={count === 0}
+          disabled={!status}
           label={
-            <>
-              <Text size="xs" fw={600}>
-                サイトにまだ載っていない変更
+            <Stack gap={6}>
+              <Text size="xs">
+                {status?.published_at
+                  ? `前回の公開: ${new Date(status.published_at).toLocaleString("ja-JP", { dateStyle: "medium", timeStyle: "short" })}`
+                  : "まだ公開していません"}
               </Text>
-              <Text size="xs" style={{ whiteSpace: "pre-line" }}>
-                {pendingList.join("\n")}
-              </Text>
-            </>
+              {count > 0 && (
+                <div>
+                  <Text size="xs" fw={600}>
+                    サイトにまだ載っていない変更
+                  </Text>
+                  <Text size="xs" style={{ whiteSpace: "pre-line" }}>
+                    {pendingList.join("\n")}
+                  </Text>
+                </div>
+              )}
+            </Stack>
           }
         >
           <Button
             variant="filled"
             flex={1}
             loading={busy}
-            leftSection={<Rocket size={16} />}
+            leftSection={<RailIcon icon={<Rocket size={16} />} count={count} />}
             rightSection={
               count > 0 && (
                 <Badge size="sm" circle={count < 10} color="white" c="var(--accent)" aria-label={`未反映 ${count} 件`}>
@@ -84,6 +98,7 @@ export function PublishControl() {
           </ActionIcon>
         )}
       </Group>
+      {busy && <PublishOverlay />}
       {confirming && (
         <ConfirmDialog title="サイトに公開しますか？" confirmLabel="公開する" onConfirm={publish} onClose={() => setConfirming(false)}>
           <Text size="sm">「公開」にした記事と固定ページでサイトを作り直し、Cloudflare に送ります。下書きは載りません。</Text>
@@ -101,8 +116,8 @@ export function PublishControl() {
               <CircleCheck size={20} color="var(--mantine-color-green-6)" />
               <Text size="sm">
                 {result.ok.uploaded > 0
-                  ? `${result.ok.files} ファイル（うち変更のあった ${result.ok.uploaded} 件を送信しました）`
-                  : `${result.ok.files} ファイル（前回の公開から変わったファイルはありませんでした）`}
+                  ? `${result.ok.files} ファイルのうち、変更のあった ${result.ok.uploaded} 件を送信しました`
+                  : `${result.ok.files} ファイル。前回の公開から変わったファイルはありませんでした`}
               </Text>
             </Group>
             {result.ok.warnings.length > 0 && <Alert level="warning">{result.ok.warnings.join("\n")}</Alert>}

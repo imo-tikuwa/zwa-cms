@@ -117,11 +117,13 @@ pub fn site_select(app: AppHandle, database_id: String) -> Result<SitesState> {
     state(&app)
 }
 
-/// Removes the site from this machine's list. Cloudflare resources are kept.
+/// Removes the site from this machine's list (and its GitHub token).
+/// Cloudflare resources are kept.
 #[tauri::command]
 pub fn site_forget(app: AppHandle, database_id: String) -> Result<SitesState> {
     let mut settings = settings::load(&app)?;
     settings.sites.retain(|s| s.d1_database_id != database_id);
+    crate::github::token::delete(&database_id)?;
     if settings.current_site.as_deref() == Some(&database_id) {
         settings.current_site = None;
     }
@@ -278,7 +280,7 @@ pub struct DeleteResult {
 }
 
 /// Deletes the current site and everything the app made for it on
-/// Cloudflare: the scheduler Worker and Actions token (GitHub link), the
+/// Cloudflare: the scheduler Worker and Actions token (GitHub), the
 /// Turnstile widget, the Worker, the R2 bucket and the D1 database. The
 /// GitHub repository and tokens are left alone.
 ///
@@ -297,7 +299,7 @@ pub async fn site_delete(app: AppHandle, site_id: String) -> Result<DeleteResult
     let mut warnings = Vec::new();
     log::info!("site delete {}: start", site.id);
 
-    crate::github::github_unlink(app.clone()).await?;
+    crate::github::unlink(&db).await?;
     if let Some(w) = crate::forms::forms_disable(app.clone()).await? {
         log::warn!("site delete {}: {w}", site.id);
         warnings.push(w);
@@ -323,23 +325,17 @@ pub async fn site_delete(app: AppHandle, site_id: String) -> Result<DeleteResult
         .any(|b| b.name == site.r2_bucket);
     if bucket_exists {
         // A bucket must be empty to be deleted. The app only writes media
-        // (listed in `media`) and theme files (listed in the manifest).
+        // (listed in `media`).
         #[derive(serde::Deserialize)]
         struct Key {
             r2_key: String,
         }
-        let mut keys: Vec<String> = db
+        let keys: Vec<String> = db
             .rows::<Key>("SELECT r2_key FROM media", &[])
             .await?
             .into_iter()
             .map(|k| k.r2_key)
             .collect();
-        keys.extend(
-            zwa_core::theme::manifest(&db.d1())
-                .await?
-                .iter()
-                .map(|f| zwa_core::theme::r2_key(&f.path)),
-        );
         log::info!(
             "site delete {}: removing {} R2 objects",
             site.id,

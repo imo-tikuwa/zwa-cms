@@ -74,10 +74,35 @@ export function SidebarResizer({ width, onChange }: Props) {
       aria-valuemax={SIDEBAR_MAX}
       aria-valuenow={width}
       tabIndex={0}
-      title="ドラッグで幅を変更（ダブルクリックで元の幅）"
+      title="ドラッグで幅を変更、ダブルクリックで元の幅"
       onPointerDown={onPointerDown}
       onDoubleClick={() => onChange(SIDEBAR_DEFAULT)}
       onKeyDown={onKeyDown}
     />
   );
+}
+
+const COLLAPSED_KEY = "zwa.sidebarCollapsed";
+
+/**
+ * Sidebar folded to icons (it opens over the screen on hover), remembered
+ * per PC in localStorage.
+ */
+export function useSidebarCollapsed() {
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(COLLAPSED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const set = (c: boolean) => {
+    setCollapsed(c);
+    try {
+      localStorage.setItem(COLLAPSED_KEY, c ? "1" : "0");
+    } catch {
+      // Not remembered; applies until restart.
+    }
+  };
+  return [collapsed, set] as const;
 }

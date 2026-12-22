@@ -2,7 +2,7 @@
 //! itself lives in `zwa-core`, shared with the CLI).
 
 use serde::{Deserialize, Serialize};
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter};
 use zwa_site::BuildOptions;
 
 use crate::db::{Db, NOW};
@@ -43,8 +43,23 @@ pub async fn site_publish(app: AppHandle) -> Result<PublishResult> {
     result
 }
 
+/// `publish-progress` events for the screen shown while publishing.
+#[derive(Clone, Serialize)]
+struct Progress {
+    /// What is happening, for people.
+    stage: &'static str,
+    /// Files sent and to send, while uploading.
+    done: Option<usize>,
+    total: Option<usize>,
+}
+
+fn progress(app: &AppHandle, stage: &'static str) {
+    let _ = app.emit("publish-progress", Progress { stage, done: None, total: None });
+}
+
 async fn publish(app: &AppHandle) -> Result<PublishResult> {
     use zwa_core::publish_lock::{Holder, PublishLock};
+    progress(app, "準備しています");
     let db = Db::open(app)?;
     let lock = PublishLock::acquire(&db.d1(), Holder::App)
         .await?
@@ -70,14 +85,17 @@ async fn publish_locked(app: &AppHandle, db: &Db) -> Result<PublishResult> {
     let hosts = zwa_core::turnstile::hosts(&workers_dev, site_url.as_deref());
     let forms = zwa_core::turnstile::backend(&db.client, &db.d1(), &hosts).await?;
     let auth = zwa_core::basic_auth::load(&db.d1()).await?;
+    // Before the data and the theme are read, so edits saved during the
+    // upload stay "not reflected".
+    let snapshot_at = db.d1().now().await?;
+    progress(app, "テーマを読み込んでいます");
     let options = BuildOptions {
         base_url: site_url.is_none().then(|| workers_dev.clone()),
-        theme_files: crate::theme::load_files(app, db, false).await?,
+        theme_files: crate::theme::load_files(app, db).await?,
         ..Default::default()
     };
-    // Before the data is read, so edits saved during the upload stay "not reflected".
-    let snapshot_at = db.d1().now().await?;
     log::info!("publish: building {worker} for {}", site_url.as_deref().unwrap_or(&workers_dev));
+    progress(app, "サイトを作っています");
     let build = build_to_dir(app, db, "publish", &options).await?;
     for w in &build.warnings {
         log::warn!("publish: {w}");
@@ -89,15 +107,42 @@ async fn publish_locked(app: &AppHandle, db: &Db) -> Result<PublishResult> {
         &build.dir,
         forms.as_ref(),
         auth.as_ref(),
+        &|p| {
+            let event = match p {
+                zwa_core::deploy::Progress::Uploading { done, total } => Progress {
+                    stage: "ファイルを送っています",
+                    done: Some(done),
+                    total: Some(total),
+                },
+                zwa_core::deploy::Progress::Worker => Progress { stage: "公開用の Worker を更新しています", done: None, total: None },
+            };
+            let _ = app.emit("publish-progress", event);
+        },
     )
     .await?;
-    db.d1().mark_published(&snapshot_at).await?;
+    progress(app, "仕上げています");
+    db.d1().mark_published(&snapshot_at, &build.paths).await?;
     Ok(PublishResult {
         url: format!("{workers_dev}/"),
         files: summary.files,
         uploaded: summary.uploaded,
         warnings: build.warnings,
     })
+}
+
+/// The live site's URL (`site.url`, else workers.dev), or none before the
+/// first publish.
+#[tauri::command]
+pub async fn published_url(app: AppHandle) -> Result<Option<String>> {
+    let db = Db::open(&app)?;
+    if db.d1().setting(zwa_core::d1::PUBLISHED_AT).await?.is_none() {
+        return Ok(None);
+    }
+    if let Some(url) = db.d1().setting(zwa_site::keys::URL).await?.filter(|u| !u.is_empty()) {
+        return Ok(Some(url));
+    }
+    let url = zwa_core::deploy::workers_dev_url(&db.client, &db.site.account_id, &db.site.worker_name).await?;
+    Ok(Some(format!("{url}/")))
 }
 
 #[derive(Serialize)]
@@ -157,9 +202,24 @@ pub async fn publish_status(app: AppHandle) -> Result<PublishStatus> {
             .await?
             .first()
             .is_some_and(|c| c.n > 0);
+    let settings_changed = settings_changed || theme_changed(&db, published_at.as_deref()).await;
     Ok(PublishStatus {
         published_at,
         pending,
         settings_changed,
     })
+}
+
+/// `theme/` got a commit after the last publish. Errors (e.g. no GitHub token
+/// on this PC) count as no change; publishing reports them.
+async fn theme_changed(db: &Db, published_at: Option<&str>) -> bool {
+    let Some(published_at) = published_at else { return false };
+    match crate::github::theme::last_changed(db).await {
+        Ok(Some(changed)) => changed.as_str() > published_at,
+        Ok(None) => false,
+        Err(e) => {
+            log::warn!("publish status: could not check the theme on GitHub: {e}");
+            false
+        }
+    }
 }

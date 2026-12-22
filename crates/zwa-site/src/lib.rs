@@ -37,9 +37,13 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub struct BuildOptions {
     /// Include drafts (for local preview). Drafts are marked in the output.
     pub include_drafts: bool,
-    /// Inject a script that reloads the page when a new build is served
-    /// (polls `/__zwa/build`). Preview only.
+    /// Preview build: forms use Turnstile's test key and send nothing, and
+    /// pages follow the app's light/dark (`/__zwa/appearance`). The preview
+    /// server adds the script that reloads pages after a rebuild.
     pub live_reload: bool,
+    /// Leave out the search index (the slow part), for rebuilds on every
+    /// edit in the theme editor. The search page then finds nothing.
+    pub skip_search: bool,
     /// Custom theme files by relative path (e.g. `base.html`, `img/logo.png`).
     /// `.html` files and `style.css` override or extend the built-in
     /// templates; other files are copied to `/theme/<path>`.
@@ -59,6 +63,8 @@ pub struct Output {
     /// R2 keys (e.g. `media/2026/10/a.jpg`) referenced by the output.
     pub media: BTreeSet<String>,
     pub warnings: Vec<String>,
+    /// Post ID to its path, for every post the output includes.
+    pub paths: BTreeMap<i64, String>,
 }
 
 /// Guide for theme authors, exported alongside the default theme.
@@ -303,7 +309,10 @@ pub async fn build(data: &SiteData, options: &BuildOptions) -> Result<Output> {
         offset,
         base_url: base_url.clone(),
     };
-    let mut out = Output::default();
+    let mut out = Output {
+        paths: visible.iter().map(|p| (p.id, ctx.urls.post(p))).collect(),
+        ..Default::default()
+    };
 
     let form_sitekey = setting(keys::FORMS_SITEKEY).map(|k| {
         if options.live_reload {
@@ -666,7 +675,7 @@ pub async fn build(data: &SiteData, options: &BuildOptions) -> Result<Output> {
     }
 
     collect_media(&mut out);
-    if search_enabled {
+    if search_enabled && !options.skip_search {
         index_search(&mut out, &search_pages).await?;
     }
     Ok(out)

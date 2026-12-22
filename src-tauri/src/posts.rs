@@ -49,6 +49,8 @@ pub struct Post {
     form_id: Option<i64>,
     /// Public path of the featured image (`/media/...`), for display.
     featured_image: Option<String>,
+    /// URL on the site as of the last publish (set by publishing).
+    live_path: Option<String>,
 }
 
 /// D1 returns `json_group_array(...)` as a JSON string.
@@ -142,7 +144,8 @@ pub async fn post_get(app: AppHandle, id: i64) -> Result<Post> {
                   WHERE post_id = posts.id) AS tag_ids,
                 featured_media_id, author_id, form_id,
                 (SELECT '/' || r2_key FROM media
-                  WHERE id = posts.featured_media_id) AS featured_image
+                  WHERE id = posts.featured_media_id) AS featured_image,
+                live_path
          FROM posts WHERE id = ?1",
         &[json!(id)],
     )

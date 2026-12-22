@@ -74,6 +74,8 @@ export const aiStatus = () => invoke<AiStatus>("ai_status");
 export const setAiKey = (key: string) => invoke<AiStatus>("ai_set_key", { key });
 export const deleteAiKey = () => invoke<AiStatus>("ai_delete_key");
 export const setDefaultModel = (model: string) => invoke<AiStatus>("ai_set_default_model", { model });
+export const aiSiteEnabled = () => invoke<boolean>("ai_site_enabled");
+export const setAiSiteEnabled = (enabled: boolean) => invoke<void>("ai_set_site_enabled", { enabled });
 export const getAiSettings = () => invoke<AiSettings>("ai_settings_get");
 export const saveAiSettings = (settings: AiSettings) => invoke<void>("ai_settings_save", { settings });
 export const cancelAi = (requestId: string) => invoke<void>("ai_cancel", { requestId });

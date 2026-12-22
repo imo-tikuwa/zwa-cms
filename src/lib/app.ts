@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 
 /** This PC's window behavior (stored in the app's local settings). */
-export type WindowPrefs = { quit_on_close: boolean; notify_off: boolean; sound_off: boolean };
+export type WindowPrefs = { keep_in_tray: boolean; autostart: boolean; notify_off: boolean; sound_off: boolean };
 
 export const windowPrefs = () => invoke<WindowPrefs>("window_prefs_get");
 export const setWindowPrefs = (prefs: WindowPrefs) => invoke<void>("window_prefs_set", { prefs });

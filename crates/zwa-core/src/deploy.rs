@@ -30,6 +30,7 @@ const MAX_FILES: usize = 20_000;
 const MAX_FILE_BYTES: u64 = 25 * 1024 * 1024;
 const COMPATIBILITY_DATE: &str = "2025-09-01";
 const WORKER_JS: &str = include_str!("worker.js");
+const NOTIFY_JS: &str = include_str!("notify.js");
 
 #[derive(Serialize)]
 struct ManifestEntry {
@@ -139,6 +140,14 @@ pub async fn workers_dev_url(client: &Client, account: &str, worker: &str) -> Re
 /// enables its workers.dev route. `forms` binds what the Worker needs to
 /// accept form submissions ([`crate::turnstile::backend`]); `auth` puts the
 /// whole site behind Basic authentication ([`crate::basic_auth::load`]).
+/// How far `deploy_dir` has got, for a progress display.
+pub enum Progress {
+    /// Files sent so far, of those that changed.
+    Uploading { done: usize, total: usize },
+    /// The files are up; the Worker is being updated.
+    Worker,
+}
+
 pub async fn deploy_dir(
     client: &Client,
     account: &str,
@@ -146,6 +155,7 @@ pub async fn deploy_dir(
     dir: &Path,
     forms: Option<&FormsBackend>,
     auth: Option<&BasicAuth>,
+    progress: &(dyn Fn(Progress) + Send + Sync),
 ) -> Result<DeploySummary> {
     let mut assets = Vec::new();
     collect(dir, dir, &mut assets)?;
@@ -206,6 +216,8 @@ pub async fn deploy_dir(
     );
     let mut completion = session.jwt.clone();
     let mut uploaded = 0;
+    let total: usize = session.buckets.iter().map(Vec::len).sum();
+    progress(Progress::Uploading { done: 0, total });
     for bucket in &session.buckets {
         let mut form = Form::new();
         for hash in bucket {
@@ -232,6 +244,7 @@ pub async fn deploy_dir(
             completion = jwt;
         }
         log::info!("deploy {worker}: uploaded {uploaded} files");
+        progress(Progress::Uploading { done: uploaded, total });
     }
 
     let mut config = json!({
@@ -277,9 +290,17 @@ pub async fn deploy_dir(
                 .file_name("worker.js")
                 .mime_str("application/javascript+module")
                 .unwrap(),
+        )
+        .part(
+            "notify.js",
+            Part::text(NOTIFY_JS)
+                .file_name("notify.js")
+                .mime_str("application/javascript+module")
+                .unwrap(),
         );
     // The metadata carries the Turnstile secret; never log it.
     log::info!("deploy {worker}: uploading the Worker (forms: {})", forms.is_some());
+    progress(Progress::Worker);
     let _: serde_json::Value = client
         .multipart(
             Method::PUT,

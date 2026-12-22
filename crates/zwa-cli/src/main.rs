@@ -2,19 +2,20 @@
 //! schedule in GitHub Actions (which also publishes scheduled posts).
 //!
 //! ```text
-//! zwa build      --site <site-id> [--out <dir>] [--drafts]
-//! zwa publish    --site <site-id>
-//! zwa theme push --site <site-id> --dir <dir>
+//! zwa build   --site <site-id> [--theme <dir>] [--out <dir>] [--drafts]
+//! zwa publish --site <site-id> [--theme <dir>]
 //! ```
 //!
-//! `theme push` saves a theme folder to the site's R2 (what the app's
-//! "upload from folder" does), e.g. from a theme kept in a repository.
+//! `--theme` is the site repository's `theme/` folder (files there override
+//! the built-in theme's). Without it, or when it does not exist, the
+//! built-in theme is used.
 //!
 //! Credentials come from the environment:
 //! - `CLOUDFLARE_API_TOKEN`: an API token with D1 / Workers R2 Storage /
 //!   Workers Scripts edit permissions (an account API token suits CI)
 //! - `CLOUDFLARE_ACCOUNT_ID`
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -24,9 +25,8 @@ use zwa_core::{Error, Result};
 use zwa_site::BuildOptions;
 
 const USAGE: &str = "使い方:
-  zwa build      --site <サイトID> [--out <出力先>] [--drafts]
-  zwa publish    --site <サイトID>
-  zwa theme push --site <サイトID> --dir <テーマのフォルダ>
+  zwa build   --site <サイトID> [--theme <テーマのフォルダ>] [--out <出力先>] [--drafts]
+  zwa publish --site <サイトID> [--theme <テーマのフォルダ>]
 
 環境変数:
   CLOUDFLARE_API_TOKEN   Cloudflare の API トークン
@@ -37,43 +37,34 @@ struct Args {
     site: String,
     out: PathBuf,
     drafts: bool,
-    dir: Option<PathBuf>,
+    theme: Option<PathBuf>,
 }
 
 fn parse_args() -> std::result::Result<Args, String> {
     let mut it = std::env::args().skip(1);
-    let mut command = it.next().ok_or("コマンドを指定してください")?;
-    if command == "theme" {
-        match it.next().as_deref() {
-            Some("push") => command = "theme push".into(),
-            _ => return Err("theme の後に push を指定してください".into()),
-        }
-    }
-    if !matches!(command.as_str(), "build" | "publish" | "theme push") {
+    let command = it.next().ok_or("コマンドを指定してください")?;
+    if !matches!(command.as_str(), "build" | "publish") {
         return Err(format!("不明なコマンドです: {command}"));
     }
     let mut site = None;
     let mut out = PathBuf::from("dist");
     let mut drafts = false;
-    let mut dir = None;
+    let mut theme = None;
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--site" => site = it.next(),
             "--out" => out = it.next().ok_or("--out の値がありません")?.into(),
             "--drafts" => drafts = true,
-            "--dir" => dir = Some(it.next().ok_or("--dir の値がありません")?.into()),
+            "--theme" => theme = Some(it.next().ok_or("--theme の値がありません")?.into()),
             _ => return Err(format!("不明な引数です: {arg}")),
         }
-    }
-    if command == "theme push" && dir.is_none() {
-        return Err("--dir を指定してください".into());
     }
     Ok(Args {
         command,
         site: site.ok_or("--site を指定してください")?,
         out,
         drafts,
-        dir,
+        theme,
     })
 }
 
@@ -120,21 +111,21 @@ async fn find_site(client: &Client, account: &str, site_id: &str) -> Result<Site
     })
 }
 
-/// Builds the site into `out` (replacing it). Returns the number of files.
+/// Builds the site into `out` (replacing it). Returns the number of files
+/// and each post's path.
 async fn build(
     client: &Client,
     account: &str,
     site: &Site,
     out: &Path,
-    mut options: BuildOptions,
-) -> Result<usize> {
+    options: BuildOptions,
+) -> Result<(usize, BTreeMap<i64, String>)> {
     let d1 = D1 {
         client,
         account_id: account,
         database_id: &site.database_id,
     };
     let data = d1.load_site_data().await?;
-    options.theme_files = zwa_core::theme::download(&d1, &site.r2_bucket).await?;
     let output = zwa_site::build(&data, &options)
         .await
         .map_err(|e| Error::Invalid(e.to_string()))?;
@@ -163,7 +154,21 @@ async fn build(
             Err(e) => eprintln!("警告: /{key} を取得できません: {e}"),
         }
     }
-    Ok(output.files.len() + output.media.len())
+    Ok((output.files.len() + output.media.len(), output.paths))
+}
+
+/// The theme folder's files, or none (the built-in theme).
+fn theme_files(dir: Option<&Path>) -> Result<BTreeMap<String, Vec<u8>>> {
+    let Some(dir) = dir.filter(|d| d.is_dir()) else {
+        println!("テーマ: 既定のテーマ");
+        return Ok(BTreeMap::new());
+    };
+    let files = zwa_core::theme::read_dir(dir)?;
+    if !files.is_empty() {
+        zwa_core::theme::check(&files)?;
+    }
+    println!("テーマ: {}（{} ファイル）", dir.display(), files.len());
+    Ok(files)
 }
 
 async fn run(args: Args) -> Result<()> {
@@ -175,25 +180,11 @@ async fn run(args: Args) -> Result<()> {
         "build" => {
             let options = BuildOptions {
                 include_drafts: args.drafts,
+                theme_files: theme_files(args.theme.as_deref())?,
                 ..Default::default()
             };
-            let files = build(&client, &account, &site, &args.out, options).await?;
+            let (files, _) = build(&client, &account, &site, &args.out, options).await?;
             println!("{files} ファイルを {} に出力しました", args.out.display());
-        }
-        "theme push" => {
-            let dir = args.dir.as_deref().unwrap_or(Path::new("theme"));
-            let files = zwa_core::theme::read_dir(dir)?;
-            let d1 = D1 {
-                client: &client,
-                account_id: &account,
-                database_id: &site.database_id,
-            };
-            zwa_core::theme::upload(&d1, &site.r2_bucket, &files).await?;
-            println!(
-                "{} のテーマ（{} ファイル）を保存しました",
-                dir.display(),
-                files.len()
-            );
         }
         _ => {
             let workers_dev =
@@ -214,10 +205,11 @@ async fn run(args: Args) -> Result<()> {
                 let auth = zwa_core::basic_auth::load(&d1).await?;
                 let options = BuildOptions {
                     base_url: site_url.is_none().then(|| workers_dev.clone()),
+                    theme_files: theme_files(args.theme.as_deref())?,
                     ..Default::default()
                 };
                 let snapshot_at = d1.now().await?;
-                build(&client, &account, &site, &args.out, options).await?;
+                let (_, paths) = build(&client, &account, &site, &args.out, options).await?;
                 let summary = zwa_core::deploy::deploy_dir(
                     &client,
                     &account,
@@ -225,9 +217,10 @@ async fn run(args: Args) -> Result<()> {
                     &args.out,
                     forms.as_ref(),
                     auth.as_ref(),
+                    &|_| {},
                 )
                 .await?;
-                d1.mark_published(&snapshot_at).await?;
+                d1.mark_published(&snapshot_at, &paths).await?;
                 println!(
                     "公開しました: {workers_dev}/（{} ファイル、うち {} 件を送信）",
                     summary.files, summary.uploaded
@@ -260,7 +253,11 @@ async fn wait_for_lock(d1: &D1<'_>) -> Result<zwa_core::publish_lock::PublishLoc
         match PublishLock::acquire(d1, by).await? {
             Ok(lock) => return Ok(lock),
             Err(busy) => {
-                println!("{} 30 秒後に確認します。", busy.message());
+                let who = busy.by.map(|h| h.label()).unwrap_or("別の公開");
+                println!(
+                    "{who}がサイトを公開しています（{} UTC に開始）。30 秒後にもう一度確認します。",
+                    busy.since
+                );
                 tokio::time::sleep(std::time::Duration::from_secs(30)).await;
             }
         }

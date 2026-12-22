@@ -1,108 +1,98 @@
-//! Custom themes. Theme files are stored in the site's R2 bucket under
-//! `theme/`, with a manifest in the D1 `settings` table, so every machine
-//! publishes the same theme. A local working folder can be set per machine
-//! to preview changes before uploading them.
+//! Custom themes, kept in `theme/` of the site's GitHub repository (see
+//! `github::theme`). Builds read them from there; the theme screen edits
+//! them and saves each change as one commit.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde::Serialize;
 use tauri::AppHandle;
 
 use crate::db::Db;
-use crate::error::{Error, Result};
-use crate::settings;
-use zwa_core::theme::{ThemeFile, check, read_dir};
+use crate::error::Result;
+use crate::github::theme::{self, Change};
 
-async fn manifest(db: &Db) -> Result<Vec<ThemeFile>> {
-    Ok(zwa_core::theme::manifest(&db.d1()).await?)
+/// Theme files for a build.
+pub async fn load_files(app: &AppHandle, db: &Db) -> Result<BTreeMap<String, Vec<u8>>> {
+    Ok(theme::load(app, db).await?.files)
+}
+
+/// A theme file from the editor; `content` is Base64.
+#[derive(serde::Deserialize)]
+pub struct ThemeFileInput {
+    path: String,
+    content: String,
+}
+
+pub fn decode_files(files: Vec<ThemeFileInput>) -> Result<BTreeMap<String, Vec<u8>>> {
+    files
+        .into_iter()
+        .map(|f| {
+            let bytes = STANDARD
+                .decode(&f.content)
+                .map_err(|_| crate::error::Error::Invalid(format!("{} の内容を読み取れません", f.path)))?;
+            Ok((f.path, bytes))
+        })
+        .collect()
+}
+
+/// The built-in theme, for the editor to show and copy from.
+#[tauri::command]
+pub fn theme_defaults() -> Vec<ThemeFileData> {
+    zwa_site::DEFAULT_THEME
+        .iter()
+        .map(|(path, source)| ThemeFileData { path: path.to_string(), content: STANDARD.encode(source) })
+        .collect()
 }
 
 #[derive(Serialize)]
-pub struct ThemeStatus {
-    /// Files of the saved custom theme; empty means the built-in theme.
-    files: Vec<ThemeFile>,
-    dev_dir: Option<String>,
+pub struct ThemeFileData {
+    path: String,
+    /// Base64.
+    content: String,
 }
 
-/// Theme files for a build. The preview uses the local working folder when
-/// one is set; publishing passes `use_dev_dir = false`.
-pub async fn load_files(
-    app: &AppHandle,
-    db: &Db,
-    use_dev_dir: bool,
-) -> Result<BTreeMap<String, Vec<u8>>> {
-    if use_dev_dir
-        && let Some(dir) = settings::load(app)?
-            .theme_dev_dirs
-            .get(&db.site.d1_database_id)
-    {
-        return Ok(read_dir(Path::new(dir))?);
-    }
-    Ok(zwa_core::theme::download(&db.d1(), &db.site.r2_bucket).await?)
+#[derive(Serialize)]
+pub struct ThemeData {
+    /// The commit read; passed back to `theme_save`.
+    head: String,
+    files: Vec<ThemeFileData>,
 }
 
 #[tauri::command]
-pub async fn theme_status(app: AppHandle) -> Result<ThemeStatus> {
+pub async fn theme_load(app: AppHandle) -> Result<ThemeData> {
     let db = Db::open(&app)?;
-    Ok(ThemeStatus {
-        files: manifest(&db).await?,
-        dev_dir: settings::load(&app)?
-            .theme_dev_dirs
-            .get(&db.site.d1_database_id)
-            .cloned(),
+    let snapshot = theme::load(&app, &db).await?;
+    Ok(ThemeData {
+        head: snapshot.head,
+        files: snapshot
+            .files
+            .into_iter()
+            .map(|(path, bytes)| ThemeFileData { path, content: STANDARD.encode(bytes) })
+            .collect(),
     })
 }
 
-/// Writes the built-in theme and a short guide into `<dir>/<site id>-theme`
-/// and returns that folder.
+/// Commits the changes and returns the new commit. Templates are checked
+/// first, so a broken template is never saved.
 #[tauri::command]
-pub fn theme_export_default(app: AppHandle, dir: String) -> Result<String> {
-    let (_, site) = crate::sites::current_site(&app)?;
-    let target = PathBuf::from(dir).join(format!("{}-theme", site.id));
-    if target.exists() {
-        return Err(Error::Invalid(format!(
-            "{} は既に存在します。別のフォルダを選ぶか、削除してから書き出してください",
-            target.display()
-        )));
-    }
-    std::fs::create_dir_all(&target)?;
-    for (name, source) in zwa_site::DEFAULT_THEME {
-        std::fs::write(target.join(name), source)?;
-    }
-    std::fs::write(target.join("README.md"), zwa_site::THEME_GUIDE)?;
-    Ok(target.to_string_lossy().into_owned())
-}
-
-/// Replaces the saved theme with the contents of a folder.
-#[tauri::command]
-pub async fn theme_upload(app: AppHandle, dir: String) -> Result<ThemeStatus> {
-    let files = read_dir(Path::new(&dir))?;
+pub async fn theme_save(app: AppHandle, base: String, changes: Vec<Change>, message: String) -> Result<String> {
     let db = Db::open(&app)?;
-    zwa_core::theme::upload(&db.d1(), &db.site.r2_bucket, &files).await?;
-    theme_status(app).await
-}
-
-/// Goes back to the built-in theme (deletes the saved theme files).
-#[tauri::command]
-pub async fn theme_reset(app: AppHandle) -> Result<ThemeStatus> {
-    let db = Db::open(&app)?;
-    zwa_core::theme::reset(&db.d1(), &db.site.r2_bucket).await?;
-    theme_status(app).await
-}
-
-/// Sets (or clears, with None) the local working folder used by the preview.
-#[tauri::command]
-pub async fn theme_set_dev_dir(app: AppHandle, dir: Option<String>) -> Result<ThemeStatus> {
-    let db = Db::open(&app)?;
-    if let Some(d) = &dir {
-        check(&read_dir(Path::new(d))?)?;
+    let mut files = theme::load(&app, &db).await?.files;
+    for c in &changes {
+        match &c.content {
+            Some(content) => {
+                let bytes = STANDARD
+                    .decode(content)
+                    .map_err(|_| crate::error::Error::Invalid(format!("{} の内容を読み取れません", c.path)))?;
+                files.insert(c.path.clone(), bytes);
+            }
+            None => {
+                files.remove(&c.path);
+            }
+        }
     }
-    let mut s = settings::load(&app)?;
-    match dir {
-        Some(d) => s.theme_dev_dirs.insert(db.site.d1_database_id.clone(), d),
-        None => s.theme_dev_dirs.remove(&db.site.d1_database_id),
-    };
-    settings::save(&app, &s)?;
-    theme_status(app).await
+    zwa_site::check_theme(&files).map_err(|e| crate::error::Error::Invalid(e.to_string()))?;
+    theme::save(&db, &base, &changes, &message).await
 }

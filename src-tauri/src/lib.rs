@@ -4,6 +4,7 @@ mod cloudflare;
 mod credential;
 mod db;
 mod error;
+mod form_notify;
 mod forms;
 mod github;
 mod images;
@@ -62,6 +63,11 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        // Registered by the app settings; the flag starts it in the tray.
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![tray::AUTOSTART_ARG]),
+        ))
         .setup(|app| {
             log::info!(
                 "zwa-cms {} starting; logs in {}",
@@ -86,7 +92,7 @@ pub fn run() {
             github::github_status,
             github::github_check_token,
             github::github_link,
-            github::github_unlink,
+            github::github_set_token,
             auth::auth_sign_in_with_token,
             auth::auth_select_account,
             auth::auth_sign_out,
@@ -120,6 +126,8 @@ pub fn run() {
             forms::submission_set_read,
             forms::submission_delete,
             forms::submissions_poll,
+            form_notify::form_set_notify,
+            form_notify::form_notify_test,
             redirects::redirects_list,
             redirects::redirect_save,
             redirects::redirect_delete,
@@ -134,10 +142,13 @@ pub fn run() {
             site_settings::basic_auth_clear,
             publish::site_publish,
             publish::publish_status,
+            publish::published_url,
             ai::ai_status,
             ai::ai_set_default_model,
             ai::ai_set_key,
             ai::ai_delete_key,
+            ai::ai_site_enabled,
+            ai::ai_set_site_enabled,
             ai::ai_settings_get,
             ai::ai_settings_save,
             ai::ai_run,
@@ -156,11 +167,11 @@ pub fn run() {
             lock::lock_set_minutes,
             lock::lock_reset,
             tray::play_sound,
-            theme::theme_status,
-            theme::theme_export_default,
-            theme::theme_upload,
-            theme::theme_reset,
-            theme::theme_set_dev_dir,
+            theme::theme_load,
+            theme::theme_defaults,
+            sitebuild::theme_preview_reload,
+            sitebuild::theme_preview_render,
+            theme::theme_save,
             sitebuild::preview_build,
             sitebuild::preview_url,
             sitebuild::preview_set_appearance,

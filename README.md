@@ -21,7 +21,7 @@ It is less about which is better than about where the admin screen and the data 
 | Admin screen | On the public site | On the public site | None (an editor and Git) | A desktop app on your PC |
 | Content stored in | The server's database | Cloudflare D1 and others | Files in a repository | Cloudflare D1 |
 | Public site | Pages generated on the server | Pages generated on Workers | Static files | Static files |
-| You need | A server running PHP and a database | Cloudflare | A development environment (Node.js, …) and Git | Cloudflare and this app |
+| You need | A server running PHP and a database | Cloudflare | A development environment (Node.js, …) and Git | Cloudflare, GitHub and this app |
 | Extending | Plugins, themes | Plugins, themes | Write code | Themes (no plugins) |
 
 ## Features
@@ -32,12 +32,13 @@ It is less about which is better than about where the admin screen and the data 
 - **Instant preview**: the site is generated on your PC and opened in your browser, drafts included
 - **Site search that handles Japanese**: an index ([Pagefind](https://pagefind.app/)) built at build time; search runs in the browser
 - **Multiple sites and PCs**: manage several sites in one app, and connect to the same site from another PC
-- **When you need them**: contact forms, Basic authentication, scheduled posts (GitHub link), an AI assistant (Claude API)
+- **Themes on GitHub**: each site's theme lives in its GitHub repository and is edited in the app with a live preview. Every save is a commit, and scheduled posts are published by GitHub Actions
+- **When you need them**: contact forms, Basic authentication, an AI assistant (Claude API)
 
 ## Getting started
 
 1. Create a Cloudflare user API token and paste it into the app ([setup](docs/setup.md))
-2. Add a site with a name and a site ID; a D1 database and an R2 bucket are created
+2. Add a site with a name and a site ID; a D1 database and an R2 bucket are created. Then set up the GitHub repository for its theme
 3. Write posts and check them with "プレビュー" (Preview) at the bottom left
 4. "サイトに公開" (Publish site) puts the site at `https://zwa-<site ID>.<your account subdomain>.workers.dev/`
 
@@ -51,7 +52,7 @@ It is less about which is better than about where the admin screen and the data 
 | [Themes](docs/themes.md) | Design settings and theme files, and where they are stored |
 | [Contact forms](docs/forms.md) | Creating forms, where submissions go, spam protection |
 | [Basic authentication](docs/basic-auth.md) | A password for the whole site |
-| [GitHub link (scheduled posts)](docs/github-actions.md) | How scheduled posts work and the tokens involved |
+| [GitHub link](docs/github-actions.md) | The repository for themes and scheduled posts, and the tokens involved |
 | [AI assistant](docs/ai.md) | Proofreading and drafts with the Claude API |
 | [Making themes](crates/zwa-site/THEME.md) | Templates and CSS, for theme authors |
 

@@ -1,4 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { NotifyTarget } from "../../crates/zwa-core/src/notify.js";
+
+export type { NotifyTarget };
 
 export type FieldType = "text" | "email" | "tel" | "textarea" | "select" | "radio" | "checkboxes" | "checkbox";
 
@@ -32,7 +35,15 @@ export const FIELD_TYPES = FIELD_TYPE_GROUPS.flatMap((g) => g.types);
 /** Types that pick from `options`. */
 export const hasOptions = (type: FieldType) => type === "select" || type === "radio" || type === "checkboxes";
 
-export type FormField = { id: string; label: string; type: FieldType; required: boolean; options?: string[] };
+export type FormField = {
+  id: string;
+  label: string;
+  type: FieldType;
+  required: boolean;
+  options?: string[];
+  /** Shown as a column in the inbox. */
+  list?: boolean;
+};
 
 export type Form = {
   id: number;
@@ -43,6 +54,7 @@ export type Form = {
   pages: { id: number; title: string }[];
   submissions: number;
   unread: number;
+  notify: NotifyTarget[];
 };
 
 export type FormInput = Pick<Form, "name" | "fields" | "submit_label" | "success_message"> & { id: number | null };
@@ -50,11 +62,27 @@ export type FormInput = Pick<Form, "name" | "fields" | "submit_label" | "success
 export type Submission = {
   id: number;
   form_id: number;
-  data: { label: string; value: string }[] | null;
+  /** `id` and `values` (the picked choices) only on submissions since 2026-11. */
+  data: SubmittedValue[] | null;
   page_path: string | null;
   created_at: string;
   read_at: string | null;
+  /** Why a notification could not be sent. */
+  notify_error: string | null;
 };
+
+export type SubmittedValue = { id?: string; label: string; value: string; values?: string[] };
+
+export type SubmissionFilter = {
+  unread: boolean;
+  /** UTC ISO 8601; `from` inclusive, `to` exclusive. */
+  from: string | null;
+  to: string | null;
+  keyword: string;
+  choices: { field_id: string; label: string; value: string }[];
+};
+
+export type SubmissionPage = { items: Submission[]; total: number };
 
 export type Inbox = { unread: number; latest_id: number | null };
 
@@ -67,12 +95,28 @@ export const enableForms = () => invoke<"enabled" | "permission">("forms_enable"
 export const disableForms = () => invoke<string | null>("forms_disable");
 export const listForms = () => invoke<Form[]>("forms_list");
 export const saveForm = (input: FormInput) => invoke<number>("form_save", { input });
+export const setFormNotify = (id: number, targets: NotifyTarget[]) => invoke<void>("form_set_notify", { id, targets });
+export const sendNotifyTest = (kind: string, url: string, headers: { name: string; value: string }[], body: string) =>
+  invoke<void>("form_notify_test", { kind, url, headers, body });
 export const deleteForm = (id: number) => invoke<void>("form_delete", { id });
-export const listSubmissions = (formId: number, limit = 200) =>
-  invoke<Submission[]>("submissions_list", { formId, limit });
+export const listSubmissions = (formId: number, filter: SubmissionFilter, limit = 200) =>
+  invoke<SubmissionPage>("submissions_list", { formId, filter, limit });
 export const setSubmissionRead = (id: number, read: boolean) => invoke<void>("submission_set_read", { id, read });
 export const deleteSubmission = (id: number) => invoke<void>("submission_delete", { id });
 export const pollSubmissions = (seenId: number | null) => invoke<Inbox>("submissions_poll", { seenId });
+
+/** The fields shown as inbox columns: those chosen, or else the first text and email fields. */
+export const listFields = (form: Pick<Form, "fields">): FormField[] => {
+  const chosen = form.fields.filter((f) => f.list);
+  if (chosen.length) return chosen;
+  return [form.fields.find((f) => f.type === "text"), form.fields.find((f) => f.type === "email")].filter(
+    (f): f is FormField => !!f,
+  );
+};
+
+/** A field's value in a submission: by ID, or by label for older submissions. */
+export const submittedValue = (s: Submission, f: FormField): SubmittedValue | undefined =>
+  s.data?.find((d) => d.id === f.id) ?? s.data?.find((d) => d.id === undefined && d.label === f.label);
 
 /** A short random ID for a new field (the input name is `f_<id>`). */
 export const newFieldId = () => crypto.randomUUID().replace(/-/g, "").slice(0, 8);

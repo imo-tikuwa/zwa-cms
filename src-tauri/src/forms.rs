@@ -127,6 +127,9 @@ pub struct Field {
     required: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     options: Vec<String>,
+    /// Shown as a column in the inbox.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    list: bool,
 }
 
 #[derive(Serialize)]
@@ -140,6 +143,8 @@ pub struct Form {
     pages: Vec<FormPage>,
     submissions: i64,
     unread: i64,
+    /// Where submissions are announced (`crate::form_notify`).
+    notify: Value,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -160,10 +165,11 @@ pub async fn forms_list(app: AppHandle) -> Result<Vec<Form>> {
         pages: String,
         submissions: i64,
         unread: i64,
+        notify: String,
     }
     let rows: Vec<Row> = Db::open(&app)?
         .rows(
-            "SELECT f.id, f.name, f.fields, f.submit_label, f.success_message,
+            "SELECT f.id, f.name, f.fields, f.submit_label, f.success_message, f.notify,
                     (SELECT json_group_array(json_object('id', p.id, 'title', p.title))
                        FROM posts p WHERE p.form_id = f.id) AS pages,
                     (SELECT COUNT(*) FROM form_submissions s WHERE s.form_id = f.id) AS submissions,
@@ -184,6 +190,7 @@ pub async fn forms_list(app: AppHandle) -> Result<Vec<Form>> {
                 pages: serde_json::from_str(&r.pages)?,
                 submissions: r.submissions,
                 unread: r.unread,
+                notify: serde_json::from_str(&r.notify).unwrap_or(json!([])),
             })
         })
         .collect()
@@ -217,6 +224,13 @@ fn validate(input: &FormInput) -> Result<()> {
         }
         if f.label.chars().count() > 200 {
             return Err(Error::Invalid(format!("「{}」の名前が長すぎます", f.label)));
+        }
+        // Notifications and older submissions find a field by its name.
+        if input.fields[..i].iter().any(|g| g.label.trim() == f.label.trim()) {
+            return Err(Error::Invalid(format!(
+                "「{}」という名前の項目が 2 つあります。名前を変えてください",
+                f.label.trim()
+            )));
         }
         if !FIELD_TYPES.contains(&f.kind.as_str()) {
             return Err(Error::Invalid("不正な項目の種類です".into()));
@@ -333,16 +347,113 @@ pub async fn form_delete(app: AppHandle, id: i64) -> Result<()> {
 pub struct Submission {
     id: i64,
     form_id: i64,
-    /// `[{label, value}]` as submitted.
+    /// `[{id, label, value, values?}]` as submitted (`id` and `values`, the
+    /// picked choices, since 2026-11; older ones have only label and value).
     data: Value,
     page_path: Option<String>,
     created_at: String,
     read_at: Option<String>,
+    /// Why a notification could not be sent, as noted by the Worker.
+    notify_error: Option<String>,
 }
 
-/// Newest first, up to `limit`.
+/// One choice to narrow the inbox to.
+#[derive(Deserialize)]
+pub struct ChoiceFilter {
+    field_id: String,
+    /// Matches submissions from before field IDs were stored.
+    label: String,
+    value: String,
+}
+
+#[derive(Deserialize, Default)]
+pub struct SubmissionFilter {
+    #[serde(default)]
+    unread: bool,
+    /// `created_at` range, UTC ISO 8601 (`from` inclusive, `to` exclusive).
+    from: Option<String>,
+    to: Option<String>,
+    /// Matched against every value and the page path.
+    keyword: Option<String>,
+    #[serde(default)]
+    choices: Vec<ChoiceFilter>,
+}
+
+#[derive(Serialize)]
+pub struct SubmissionPage {
+    items: Vec<Submission>,
+    /// All matches, of which `items` holds the newest `limit`.
+    total: i64,
+}
+
+/// `%` and `_` match themselves.
+fn like_pattern(s: &str) -> String {
+    let escaped = s
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    format!("%{escaped}%")
+}
+
+/// The WHERE clause and its parameters (`?1` is the form).
+fn submission_where(form_id: i64, filter: &SubmissionFilter) -> (String, Vec<Value>) {
+    let mut sql = String::from("s.form_id = ?1");
+    let mut params = vec![json!(form_id)];
+    let param = |params: &mut Vec<Value>, v: Value| {
+        params.push(v);
+        format!("?{}", params.len())
+    };
+    if filter.unread {
+        sql.push_str(" AND s.read_at IS NULL");
+    }
+    if let Some(from) = filter.from.as_deref().filter(|s| !s.is_empty()) {
+        let p = param(&mut params, json!(from));
+        sql.push_str(&format!(" AND s.created_at >= {p}"));
+    }
+    if let Some(to) = filter.to.as_deref().filter(|s| !s.is_empty()) {
+        let p = param(&mut params, json!(to));
+        sql.push_str(&format!(" AND s.created_at < {p}"));
+    }
+    if let Some(keyword) = filter
+        .keyword
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let p = param(&mut params, json!(like_pattern(keyword)));
+        sql.push_str(&format!(
+            " AND (s.page_path LIKE {p} ESCAPE '\\'
+               OR EXISTS (SELECT 1 FROM json_each(s.data) j
+                          WHERE json_extract(j.value, '$.value') LIKE {p} ESCAPE '\\'))"
+        ));
+    }
+    for c in &filter.choices {
+        let id = param(&mut params, json!(c.field_id));
+        let label = param(&mut params, json!(c.label));
+        let value = param(&mut params, json!(c.value));
+        // `values` lists the picked choices; older submissions only have
+        // them joined with "、".
+        sql.push_str(&format!(
+            " AND EXISTS (SELECT 1 FROM json_each(s.data) j
+                WHERE (json_extract(j.value, '$.id') = {id}
+                       OR (json_extract(j.value, '$.id') IS NULL AND json_extract(j.value, '$.label') = {label}))
+                  AND (CASE WHEN json_type(j.value, '$.values') = 'array'
+                       THEN EXISTS (SELECT 1 FROM json_each(j.value, '$.values') v WHERE v.value = {value})
+                       ELSE instr('、' || json_extract(j.value, '$.value') || '、', '、' || {value} || '、') > 0
+                       END))"
+        ));
+    }
+    (sql, params)
+}
+
+/// Newest first, up to `limit`, narrowed by `filter`.
 #[tauri::command]
-pub async fn submissions_list(app: AppHandle, form_id: i64, limit: i64) -> Result<Vec<Submission>> {
+pub async fn submissions_list(
+    app: AppHandle,
+    form_id: i64,
+    filter: Option<SubmissionFilter>,
+    limit: i64,
+) -> Result<SubmissionPage> {
     #[derive(Deserialize)]
     struct Row {
         id: i64,
@@ -351,26 +462,46 @@ pub async fn submissions_list(app: AppHandle, form_id: i64, limit: i64) -> Resul
         page_path: Option<String>,
         created_at: String,
         read_at: Option<String>,
+        notify_error: Option<String>,
     }
-    let rows: Vec<Row> = Db::open(&app)?
+    #[derive(Deserialize)]
+    struct Count {
+        total: i64,
+    }
+    let db = Db::open(&app)?;
+    let (cond, mut params) = submission_where(form_id, &filter.unwrap_or_default());
+    let total = db
+        .rows::<Count>(
+            &format!("SELECT COUNT(*) AS total FROM form_submissions s WHERE {cond}"),
+            &params,
+        )
+        .await?
+        .pop()
+        .map_or(0, |c| c.total);
+    params.push(json!(limit.clamp(1, 1000)));
+    let rows: Vec<Row> = db
         .rows(
-            "SELECT id, form_id, data, page_path, created_at, read_at FROM form_submissions
-             WHERE form_id = ?1 ORDER BY id DESC LIMIT ?2",
-            &[json!(form_id), json!(limit.clamp(1, 1000))],
+            &format!(
+                "SELECT s.id, s.form_id, s.data, s.page_path, s.created_at, s.read_at, s.notify_error
+                 FROM form_submissions s WHERE {cond} ORDER BY s.id DESC LIMIT ?{}",
+                params.len()
+            ),
+            &params,
         )
         .await?;
-    rows.into_iter()
-        .map(|r| {
-            Ok(Submission {
-                id: r.id,
-                form_id: r.form_id,
-                data: serde_json::from_str(&r.data).unwrap_or(Value::Null),
-                page_path: r.page_path,
-                created_at: r.created_at,
-                read_at: r.read_at,
-            })
+    let items = rows
+        .into_iter()
+        .map(|r| Submission {
+            id: r.id,
+            form_id: r.form_id,
+            data: serde_json::from_str(&r.data).unwrap_or(Value::Null),
+            page_path: r.page_path,
+            created_at: r.created_at,
+            read_at: r.read_at,
+            notify_error: r.notify_error,
         })
-        .collect()
+        .collect();
+    Ok(SubmissionPage { items, total })
 }
 
 #[tauri::command]
