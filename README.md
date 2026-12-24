@@ -78,6 +78,7 @@ pnpm tauri build    # build the installers
 | `src-tauri/` | The desktop app (Rust / Tauri) |
 | `crates/zwa-site/` | Site generator. The default theme is in `crates/zwa-site/theme/` |
 | `crates/zwa-core/` | Cloudflare access and publishing, shared by the app and the CLI |
+| `crates/zwa-app/` | Site editing (posts, media, themes, building, publishing) without a UI, used by the app |
 | `crates/zwa-cli/` | The `zwa` command-line tool (for GitHub Actions) |
 | `migrations/` | D1 schema |
 

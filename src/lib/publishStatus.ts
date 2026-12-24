@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { PostStatus, PostType } from "./posts";
 
-/** What the published site does not show yet (src-tauri/src/publish.rs). */
+/** What the published site does not show yet (crates/zwa-app/src/publish.rs). */
 export type PublishStatus = {
   /** When the site was last published, if ever. */
   published_at: string | null;

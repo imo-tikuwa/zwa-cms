@@ -10,12 +10,23 @@ name = "zwa"
 path = "src/main.rs"
 
 [features]
-default = ["cjk-search"]
+default = ["cjk-search", "serve"]
 # Same search index as the desktop app (Japanese/Chinese segmentation).
 cjk-search = ["zwa-site/cjk-search"]
+# `zwa serve`: the local API server for running a site without the app.
+serve = ["dep:zwa-app", "dep:axum", "dep:serde", "dep:getrandom", "dep:log", "dep:percent-encoding", "tokio/signal", "tokio/net"]
 
 [dependencies]
 serde_json = "1.0.154"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time"] }
 zwa-core = { path = "../zwa-core" }
 zwa-site = { path = "../zwa-site" }
+zwa-app = { path = "../zwa-app", optional = true }
+axum = { version = "0.8", optional = true }
+serde = { version = "1.0.229", features = ["derive"], optional = true }
+getrandom = { version = "0.3", optional = true }
+log = { version = "0.4", optional = true }
+percent-encoding = { version = "2.3.2", optional = true }
+
+[dev-dependencies]
+tower = { version = "0.5.3", features = ["util"] }

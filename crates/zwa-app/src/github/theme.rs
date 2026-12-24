@@ -14,10 +14,9 @@ use base64::engine::general_purpose::STANDARD;
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tauri::{AppHandle, Manager};
-
 use super::client::{GitHub, str_field};
-use super::{keys, setting, token};
+use super::{keys, setting};
+use crate::context::Context;
 use crate::db::Db;
 use crate::error::{Error, Result};
 
@@ -42,13 +41,13 @@ pub struct Repo {
 }
 
 impl Repo {
-    pub async fn open(db: &Db) -> Result<Self> {
+    pub async fn open(ctx: &Context, db: &Db) -> Result<Self> {
         let name = setting(db, keys::REPO)
             .await?
             .ok_or_else(|| Error::Invalid("このサイトは GitHub のリポジトリと連携していません".into()))?;
         let branch = setting(db, keys::BRANCH).await?.unwrap_or_else(|| "main".into());
         Ok(Self {
-            gh: GitHub::new(&token::require(&db.site.d1_database_id)?),
+            gh: GitHub::new(&require_token(ctx, db)?),
             name,
             branch,
         })
@@ -85,13 +84,20 @@ impl Repo {
     }
 }
 
-fn blob_cache(app: &AppHandle) -> Result<PathBuf> {
-    Ok(app.path().app_cache_dir()?.join("github-blobs"))
+/// The site's GitHub token on this machine, or an error asking for one.
+pub fn require_token(ctx: &Context, db: &Db) -> Result<String> {
+    ctx.secrets.github_token(&db.site.d1_database_id)?.ok_or_else(|| {
+        Error::Invalid("この PC に GitHub のトークンが登録されていません。「サイト情報」→「GitHub」で登録してください".into())
+    })
+}
+
+fn blob_cache(ctx: &Context) -> PathBuf {
+    ctx.cache_dir.join("github-blobs")
 }
 
 /// Blobs never change for a SHA, so they are cached on disk.
-async fn blob(app: &AppHandle, repo: &Repo, sha: &str) -> Result<Vec<u8>> {
-    let path = blob_cache(app)?.join(sha);
+async fn blob(ctx: &Context, repo: &Repo, sha: &str) -> Result<Vec<u8>> {
+    let path = blob_cache(ctx).join(sha);
     if let Ok(bytes) = std::fs::read(&path) {
         return Ok(bytes);
     }
@@ -106,8 +112,8 @@ async fn blob(app: &AppHandle, repo: &Repo, sha: &str) -> Result<Vec<u8>> {
 }
 
 /// Reads `theme/` at the branch's latest commit.
-pub async fn load(app: &AppHandle, db: &Db) -> Result<Snapshot> {
-    let repo = Repo::open(db).await?;
+pub async fn load(ctx: &Context, db: &Db) -> Result<Snapshot> {
+    let repo = Repo::open(ctx, db).await?;
     let head = repo.head().await?;
     let (_, theme) = repo.trees(&head).await?;
     let mut files = BTreeMap::new();
@@ -124,7 +130,7 @@ pub async fn load(app: &AppHandle, db: &Db) -> Result<Snapshot> {
             if e["type"] != "blob" || skipped {
                 continue;
             }
-            files.insert(path, blob(app, &repo, &str_field(e, "sha")?).await?);
+            files.insert(path, blob(ctx, &repo, &str_field(e, "sha")?).await?);
             if files.len() > MAX_FILES {
                 return Err(Error::Invalid(format!("theme/ のファイル数が多すぎます（上限 {MAX_FILES}）")));
             }
@@ -159,11 +165,11 @@ fn check_path(path: &str) -> Result<()> {
 /// Commits `changes` on top of the branch. `base` is the commit the editor
 /// read; if `theme/` changed on GitHub since then, nothing is saved.
 /// Returns the new commit.
-pub async fn save(db: &Db, base: &str, changes: &[Change], message: &str) -> Result<String> {
+pub async fn save(ctx: &Context, db: &Db, base: &str, changes: &[Change], message: &str) -> Result<String> {
     if changes.is_empty() {
         return Err(Error::Invalid("保存する変更がありません".into()));
     }
-    let repo = Repo::open(db).await?;
+    let repo = Repo::open(ctx, db).await?;
     let head = repo.head().await?;
     let (root, theme_now) = repo.trees(&head).await?;
     if head != base {
@@ -211,8 +217,8 @@ pub async fn save(db: &Db, base: &str, changes: &[Change], message: &str) -> Res
 
 /// When `theme/` last changed on the branch (ISO 8601), for the count of
 /// changes not on the site yet. None when it has never had a commit.
-pub async fn last_changed(db: &Db) -> Result<Option<String>> {
-    let repo = Repo::open(db).await?;
+pub async fn last_changed(ctx: &Context, db: &Db) -> Result<Option<String>> {
+    let repo = Repo::open(ctx, db).await?;
     let commits = repo
         .get(&format!("/commits?sha={}&path={DIR}&per_page=1", repo.branch))
         .await?;

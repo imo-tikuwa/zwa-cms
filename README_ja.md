@@ -77,6 +77,7 @@ pnpm tauri build    # インストーラーの作成
 | `src-tauri/` | デスクトップアプリ本体（Rust / Tauri） |
 | `crates/zwa-site/` | サイト生成。既定のテーマは `crates/zwa-site/theme/` |
 | `crates/zwa-core/` | Cloudflare とのやり取りと公開処理（アプリと CLI で共通） |
+| `crates/zwa-app/` | 記事・メディア・テーマの編集、ビルド、公開などの処理。画面を持たず、アプリから使う |
 | `crates/zwa-cli/` | コマンドラインツール `zwa`（GitHub Actions 向け） |
 | `migrations/` | D1 のスキーマ |
 

@@ -42,6 +42,27 @@ impl GitHub {
         Ok((status, value))
     }
 
+    /// `GET /user` with the token's expiry (GitHub's header, when it has one).
+    pub async fn user(&self) -> Result<(StatusCode, Value, Option<String>)> {
+        let res = self
+            .http
+            .get(format!("{API}/user"))
+            .bearer_auth(&self.token)
+            .header("accept", "application/vnd.github+json")
+            .header("x-github-api-version", "2022-11-28")
+            .header("user-agent", "zwa-cms")
+            .send()
+            .await?;
+        let status = res.status();
+        let expires_at = res
+            .headers()
+            .get("github-authentication-token-expiration")
+            .and_then(|v| v.to_str().ok())
+            .map(String::from);
+        let body: Value = res.json().await.unwrap_or(Value::Null);
+        Ok((status, body, expires_at))
+    }
+
     /// Like `send`, but any status other than 2xx is an error.
     pub async fn call(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
         let (status, value) = self.send(method, path, body).await?;

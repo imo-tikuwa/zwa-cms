@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import {
   Building2,
   FileText,
@@ -38,6 +38,9 @@ import { AiScreen } from "./AiScreen";
 import { Forms } from "./Forms";
 import { AppSettings, AppSettingsSection } from "./AppSettings";
 import { ThemeScreen, hasUnsavedTheme } from "./ThemeScreen";
+import { ExternalChangeDialog } from "./ExternalChangeDialog";
+import { useExternalChange } from "./lib/externalChange";
+import { notifyPublishStatusChange } from "./lib/publishStatus";
 import { SiteSetup } from "./SiteSetup";
 import { Badge, Button, Group, NavLink, Paper, Stack, Switch, Text, Title } from "@mantine/core";
 import { Alert } from "./ui/Alert";
@@ -137,6 +140,23 @@ export default function App() {
     if (!currentSite) return;
     githubStatus().then(setGitHub, (e) => setGitHub({ error: String(e) }));
   }, [currentSite]);
+  // The scheduler Worker sets and clears `dispatch_error` (shown above every
+  // screen) on its own, so it is read again from time to time.
+  useEffect(() => {
+    if (!currentSite) return;
+    const timer = window.setInterval(() => githubStatus().then(setGitHub, () => {}), 5 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, [currentSite]);
+  // Changes made through `zwa serve` while this site is open.
+  const external = useExternalChange(currentSite);
+  // Bumped to read the open screen again from scratch.
+  const [reloadKey, setReloadKey] = useState(0);
+  const reloadAfterExternal = () => {
+    external.reset();
+    setDirty(false);
+    setReloadKey((k) => k + 1);
+    notifyPublishStatusChange();
+  };
   const linked = !!github && !("error" in github) && !!github.repo && !!github.schedule && github.has_token;
   // Unread contact form submissions, polled while forms are on.
   const [unread, setUnread] = useState(0);
@@ -482,6 +502,18 @@ export default function App() {
               }
             />
           )}
+          {linked && github.dispatch_error && !(view.kind === "site" && view.section === "github") && (
+            <Alert
+              compact
+              level="error"
+              title="予約投稿を自動で公開できませんでした"
+              actions={
+                <Button size="xs" onClick={() => setView({ kind: "site", section: "github" })}>
+                  詳しく見る
+                </Button>
+              }
+            />
+          )}
           {account && suggestLock && !lockNoticeHidden && view.kind !== "app" && (
             <Alert
               compact
@@ -511,7 +543,10 @@ export default function App() {
               }
             />
           )}
-          {content}
+          <Fragment key={reloadKey}>{content}</Fragment>
+          {(external.change || external.publishing) && (
+            <ExternalChangeDialog change={external.change} publishing={external.publishing} unsaved={dirty} onReload={reloadAfterExternal} />
+          )}
           {pending && (
             <ConfirmDialog
               title="保存していない変更があります"

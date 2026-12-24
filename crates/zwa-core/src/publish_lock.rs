@@ -61,7 +61,9 @@ impl Busy {
     /// that crashed stops blocking without anything said here.
     pub fn message(&self) -> String {
         let who = self.by.map(Holder::label).unwrap_or("別の公開");
-        format!("{who}がサイトを公開しています。1 分ほど待ってから、もう一度「サイトに公開」を押してください。")
+        // "… zwa がサイト" needs a space after a Latin word.
+        let space = if who.ends_with(|c: char| c.is_ascii_alphanumeric()) { " " } else { "" };
+        format!("{who}{space}がサイトを公開しています。1 分ほど待ってから、もう一度「サイトに公開」を押してください。")
     }
 }
 
@@ -122,6 +124,47 @@ impl PublishLock {
         .await?;
         Ok(())
     }
+}
+
+/// The lock as it stands, for showing who is publishing.
+#[derive(Serialize, Debug)]
+pub struct Held {
+    /// Who took it: "app", "github-actions" or "cli" (also `zwa serve`).
+    /// None if the row cannot be read.
+    pub by: Option<Holder>,
+    /// When it was taken (UTC).
+    pub since: String,
+    /// When it lapses if never released (a publish that crashed): another
+    /// publish can take it from then on.
+    pub expires_at: String,
+}
+
+/// The lock if someone holds it now (a lapsed one counts as free).
+pub async fn current(d1: &D1<'_>) -> Result<Option<Held>> {
+    #[derive(Deserialize)]
+    struct Row {
+        value: String,
+        updated_at: String,
+        expires_at: String,
+    }
+    let row = d1
+        .rows::<Row>(
+            &format!(
+                "SELECT value, updated_at,
+                        strftime('%Y-%m-%dT%H:%M:%SZ', updated_at, '+{LEASE_MINUTES} minutes') AS expires_at
+                   FROM settings
+                  WHERE key = ?1
+                    AND updated_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-{LEASE_MINUTES} minutes')"
+            ),
+            &[json!(KEY)],
+        )
+        .await?
+        .pop();
+    Ok(row.map(|r| Held {
+        by: serde_json::from_str::<Value>(&r.value).ok().map(|v| v.by),
+        since: r.updated_at,
+        expires_at: r.expires_at,
+    }))
 }
 
 /// Unique enough to tell two publishes apart.

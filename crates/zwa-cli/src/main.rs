@@ -4,7 +4,11 @@
 //! ```text
 //! zwa build   --site <site-id> [--theme <dir>] [--out <dir>] [--drafts]
 //! zwa publish --site <site-id> [--theme <dir>]
+//! zwa serve   [--idle-minutes <minutes>] [--config-dir <dir>] [--runtime-dir <dir>]
+//! zwa config  request|import [--config-dir <dir>]
 //! ```
+//!
+//! `serve` is a local API server for scripts and agents (see `serve`).
 //!
 //! `--theme` is the site repository's `theme/` folder (files there override
 //! the built-in theme's). Without it, or when it does not exist, the
@@ -24,11 +28,18 @@ use zwa_core::d1::D1;
 use zwa_core::{Error, Result};
 use zwa_site::BuildOptions;
 
+#[cfg(feature = "serve")]
+mod serve;
+
 const USAGE: &str = "使い方:
   zwa build   --site <サイトID> [--theme <テーマのフォルダ>] [--out <出力先>] [--drafts]
   zwa publish --site <サイトID> [--theme <テーマのフォルダ>]
+  zwa serve   [--idle-minutes <分>] [--config-dir <フォルダ>] [--runtime-dir <フォルダ>]
+              ローカルの API サーバー（build・publish と違い、環境変数は使いません）
+  zwa config request | import
+              API サーバー用のサイトと資格情報を、アプリから受け取ります
 
-環境変数:
+環境変数（build・publish）:
   CLOUDFLARE_API_TOKEN   Cloudflare の API トークン
   CLOUDFLARE_ACCOUNT_ID  Cloudflare のアカウント ID";
 
@@ -221,6 +232,15 @@ async fn run(args: Args) -> Result<()> {
                 )
                 .await?;
                 d1.mark_published(&snapshot_at, &paths).await?;
+                // For the next publish plan's list of changes (app or `zwa serve`).
+                let manifest = zwa_core::published::Manifest {
+                    published_at: snapshot_at,
+                    files: zwa_core::published::files_of(&args.out)?.into_iter().collect(),
+                    worker: zwa_core::published::worker_key(auth.as_ref(), forms.is_some()),
+                };
+                if let Err(e) = zwa_core::published::save(&d1, &manifest).await {
+                    eprintln!("警告: 公開したファイルの一覧を記録できませんでした（次の公開の確認で、変わるページを出せません）: {e}");
+                }
                 println!(
                     "公開しました: {workers_dev}/（{} ファイル、うち {} 件を送信）",
                     summary.files, summary.uploaded
@@ -266,6 +286,14 @@ async fn wait_for_lock(d1: &D1<'_>) -> Result<zwa_core::publish_lock::PublishLoc
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    #[cfg(feature = "serve")]
+    if std::env::args().nth(1).as_deref() == Some("serve") {
+        return serve::main(std::env::args().skip(2)).await;
+    }
+    #[cfg(feature = "serve")]
+    if std::env::args().nth(1).as_deref() == Some("config") {
+        return serve::config::main(std::env::args().skip(2));
+    }
     let args = match parse_args() {
         Ok(a) => a,
         Err(msg) => {

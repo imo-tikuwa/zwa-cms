@@ -16,7 +16,6 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::db::{Db, NOW};
 use crate::error::{Error, Result};
-use crate::migrations;
 use crate::tray;
 
 const KEY_MODEL: &str = "ai.model";
@@ -164,13 +163,13 @@ pub fn ai_delete_key(app: AppHandle) -> Result<AiStatus> {
 /// Whether this site uses the AI features (the API key is per PC).
 #[tauri::command]
 pub async fn ai_site_enabled(app: AppHandle) -> Result<bool> {
-    let value = Db::open(&app)?.d1().setting(KEY_ENABLED).await?;
+    let value = crate::db::open(&app)?.d1().setting(KEY_ENABLED).await?;
     Ok(value.as_deref() != Some("off"))
 }
 
 #[tauri::command]
 pub async fn ai_set_site_enabled(app: AppHandle, enabled: bool) -> Result<()> {
-    let db = Db::open(&app)?;
+    let db = crate::db::open(&app)?;
     if enabled {
         db.query("DELETE FROM settings WHERE key = ?1", &[json!(KEY_ENABLED)])
             .await?;
@@ -189,7 +188,7 @@ pub async fn ai_set_site_enabled(app: AppHandle, enabled: bool) -> Result<()> {
 
 #[tauri::command]
 pub async fn ai_settings_get(app: AppHandle) -> Result<AiSettings> {
-    read_settings(&Db::open(&app)?).await
+    read_settings(&crate::db::open(&app)?).await
 }
 
 #[tauri::command]
@@ -207,7 +206,7 @@ pub async fn ai_settings_save(app: AppHandle, settings: AiSettings) -> Result<()
             return Err(Error::Invalid("不正な反映先です".into()));
         }
     }
-    let db = Db::open(&app)?;
+    let db = crate::db::open(&app)?;
     if settings.model.is_empty() {
         db.query("DELETE FROM settings WHERE key = ?1", &[json!(KEY_MODEL)])
             .await?;
@@ -398,7 +397,7 @@ pub async fn ai_run(
             "Claude の API キーが登録されていません（タイトルバーの歯車の「アプリの設定」で登録できます）".into(),
         )
     })?;
-    let db = Db::open(&app)?;
+    let db = crate::db::open(&app)?;
     let mut settings = read_settings(&db).await?;
     if settings.model.is_empty() {
         settings.model = default_model(&app).into();
@@ -487,7 +486,7 @@ pub fn ai_cancel(running: State<'_, Running>, request_id: String) {
 /// matters more than the statistics. Cancelled requests are not recorded
 /// (their usage never arrives).
 async fn record_usage(app: &AppHandle, db: &Db, output: &anthropic::Output) {
-    if migrations::ensure(app, db).await.is_err() {
+    if zwa_app::migrations::ensure(crate::ctx(app), db).await.is_err() {
         return;
     }
     let u = &output.usage;
@@ -527,9 +526,9 @@ pub struct UsageRow {
 /// Monthly totals per model for the current site, newest first (12 months).
 #[tauri::command]
 pub async fn ai_usage(app: AppHandle) -> Result<Vec<UsageRow>> {
-    let db = Db::open(&app)?;
-    migrations::ensure(&app, &db).await?;
-    db.rows(
+    let db = crate::db::open(&app)?;
+    zwa_app::migrations::ensure(crate::ctx(&app), &db).await?;
+    Ok(db.rows(
         "SELECT substr(day, 1, 7) AS month, model,
                 SUM(requests) AS requests,
                 SUM(input_tokens) AS input_tokens,
@@ -542,5 +541,5 @@ pub async fn ai_usage(app: AppHandle) -> Result<Vec<UsageRow>> {
          ORDER BY month DESC, model",
         &[],
     )
-    .await
+    .await?)
 }

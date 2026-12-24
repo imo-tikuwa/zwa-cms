@@ -37,7 +37,7 @@ export const connectCandidates = () => invoke<D1Database[]>("site_connect_candid
 export const connectSite = (databaseId: string) =>
   invoke<SitesState>("site_connect", { databaseId });
 
-// Mirrors validate_site_id / ResourceNames in src-tauri/src/sites.rs.
+// Mirrors validate_site_id / ResourceNames in crates/zwa-app/src/sites.rs.
 export const SITE_ID_PATTERN = /^[a-z](?!.*--)[a-z0-9-]{0,30}[a-z0-9]$/;
 
 export const resourceNames = (siteId: string) => ({

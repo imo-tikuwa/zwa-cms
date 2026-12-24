@@ -13,12 +13,14 @@ export function TitleBar({ subtitle, onOpenSettings }: { subtitle?: string; onOp
         ZWA CMS
         {subtitle && <span className="titlebar-subtitle"> — {subtitle}</span>}
       </span>
-      {onOpenSettings && (
-        <ActionIcon variant="subtle" color="gray" size="lg" title="アプリの設定" aria-label="アプリの設定" onClick={onOpenSettings}>
-          <Settings size={16} />
-        </ActionIcon>
-      )}
-      <ThemeMenu />
+      <span className="titlebar-actions">
+        {onOpenSettings && (
+          <ActionIcon variant="subtle" color="gray" size="lg" title="アプリの設定" aria-label="アプリの設定" onClick={onOpenSettings}>
+            <Settings size={16} />
+          </ActionIcon>
+        )}
+        <ThemeMenu />
+      </span>
       <WindowControls />
     </header>
   );

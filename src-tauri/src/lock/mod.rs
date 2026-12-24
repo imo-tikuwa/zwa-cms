@@ -281,8 +281,10 @@ pub fn lock_reset(app: AppHandle) -> Result<()> {
     set_key(None);
     let mut settings = settings::load(&app)?;
     settings.lock_enabled = false;
-    settings.account_id = None;
     settings::save(&app, &settings)?;
+    let mut registry = zwa_app::registry::load(crate::ctx(&app))?;
+    registry.account_id = None;
+    zwa_app::registry::save(crate::ctx(&app), &registry)?;
     hello_delete();
     log::info!("lock: reset (secrets deleted)");
     Ok(())

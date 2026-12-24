@@ -20,32 +20,17 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tauri::AppHandle;
 
-use crate::db::{Db, NOW};
+use crate::db::Db;
 use crate::error::{Error, Result};
-use client::{GitHub, api_error, str_field};
+use zwa_app::github::client::{self, GitHub, api_error, str_field};
+use zwa_app::github::{keys, set_setting, setting};
 
-mod client;
-pub mod theme;
 pub mod token;
 
 const WORKFLOW: &str = "zwa-publish.yml";
 const SCHEDULE_JS: &str = include_str!("schedule.js");
 const CRON: &str = "*/5 * * * *";
 const COMPATIBILITY_DATE: &str = "2025-09-01";
-
-/// `settings` keys (D1). `github.dispatched_at` / `github.dispatch_count` /
-/// `github.dispatch_error` are written by the scheduler Worker.
-pub(crate) mod keys {
-    pub const REPO: &str = "github.repo";
-    pub const BRANCH: &str = "github.branch";
-    pub const CF_TOKEN_ID: &str = "github.cf_token_id";
-    pub const SCHEDULE: &str = "github.schedule";
-    pub const DISPATCHED_AT: &str = "github.dispatched_at";
-    pub const DISPATCH_ERROR: &str = "github.dispatch_error";
-}
-
-/// Shown in the app when the user's Cloudflare token cannot make tokens.
-pub const TOKENS_PERMISSION: &str = "Account · Account API Tokens · Edit";
 
 #[derive(Serialize)]
 pub struct GitHubStatus {
@@ -64,22 +49,6 @@ pub struct GitHubStatus {
     /// Before linking: the user's Cloudflare token can make tokens (the
     /// link makes one for Actions). None once linked.
     can_make_tokens: Option<bool>,
-}
-
-pub(crate) async fn setting(db: &Db, key: &str) -> Result<Option<String>> {
-    Ok(db.d1().setting(key).await?.filter(|v| !v.is_empty()))
-}
-
-async fn set_setting(db: &Db, key: &str, value: &str) -> Result<()> {
-    db.query(
-        &format!(
-            "INSERT INTO settings (key, value) VALUES (?1, ?2)
-             ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = {NOW}"
-        ),
-        &[json!(key), json!(value)],
-    )
-    .await?;
-    Ok(())
 }
 
 async fn link_status(db: &Db) -> Result<GitHubStatus> {
@@ -111,7 +80,7 @@ async fn can_make_tokens(db: &Db) -> bool {
 
 #[tauri::command]
 pub async fn github_status(app: AppHandle) -> Result<GitHubStatus> {
-    link_status(&Db::open(&app)?).await
+    link_status(&crate::db::open(&app)?).await
 }
 
 #[derive(Serialize)]
@@ -163,63 +132,37 @@ pub async fn github_check_token(token: String) -> Result<TokenCheck> {
 /// link is deleted first.
 async fn create_actions_token(db: &Db, repo: &str) -> Result<String> {
     let account = &db.site.account_id;
-    let permission_error = |e: zwa_core::Error| -> Error {
-        if zwa_core::turnstile::is_permission_error(&e) {
-            Error::Invalid(format!(
-                "GitHub Actions 用の Cloudflare トークンを作れません。アプリで使っているユーザー API トークンに {TOKENS_PERMISSION} の権限を追加してください（{e}）"
-            ))
-        } else {
-            e.into()
-        }
-    };
-    let groups: Vec<Value> = db
-        .client
-        .get_json(&format!("/accounts/{account}/tokens/permission_groups"))
-        .await
-        .map_err(permission_error)?;
     let forms = setting(db, zwa_core::turnstile::SITEKEY).await?.is_some();
-    // Names as the API lists them ("Write" is "Edit" in the dashboard).
-    let mut wanted = vec![
-        ("D1", &["D1 Write"][..]),
-        ("Workers R2 Storage", &["Workers R2 Storage Write"][..]),
-        ("Workers Scripts", &["Workers Scripts Write"][..]),
-    ];
-    if forms {
-        wanted.push(("Turnstile", &["Turnstile Sites Write", "Turnstile Write"][..]));
-    }
-    let mut ids = Vec::new();
-    for (label, names) in &wanted {
-        let id = groups
-            .iter()
-            .find(|g| g["name"].as_str().is_some_and(|n| names.contains(&n)))
-            .and_then(|g| g["id"].as_str())
-            .ok_or_else(|| Error::Invalid(format!("Cloudflare の権限「{label}」が見つかりません")))?;
-        ids.push(json!({ "id": id }));
-    }
-
+    // Checked first, so a missing permission leaves the old token working.
+    let token = zwa_app::cf_tokens::create(&db.client, account, &format!("ZWA CMS GitHub Actions ({repo})"), forms).await?;
     if let Some(old) = setting(db, keys::CF_TOKEN_ID).await? {
         // Best effort: it may have been deleted on the dashboard.
-        if let Err(e) = cf_delete(db, &format!("/accounts/{account}/tokens/{old}")).await {
+        if let Err(e) = zwa_app::cf_tokens::delete(&db.client, account, &old).await {
             log::warn!("github: could not delete the previous Actions token: {e}");
         }
     }
-    let created: Value = db
-        .client
-        .post_json(
-            &format!("/accounts/{account}/tokens"),
-            json!({
-                "name": format!("ZWA CMS GitHub Actions ({repo})"),
-                "policies": [{
-                    "effect": "allow",
-                    "resources": { format!("com.cloudflare.api.account.{account}"): "*" },
-                    "permission_groups": ids,
-                }],
-            }),
-        )
-        .await
-        .map_err(permission_error)?;
-    set_setting(db, keys::CF_TOKEN_ID, &str_field(&created, "id")?).await?;
-    str_field(&created, "value")
+    set_setting(db, keys::CF_TOKEN_ID, &token.id).await?;
+    Ok(token.value)
+}
+
+/// Makes the Actions token again with this PC's GitHub token, for when the
+/// permissions it needs have changed (forms turned on after linking need
+/// Turnstile). Does nothing for a site not linked yet.
+pub async fn refresh_actions_token(db: &Db) -> Result<()> {
+    let Some(repo) = setting(db, keys::REPO).await? else {
+        return Ok(());
+    };
+    let gh = GitHub::new(&token::require(&db.site.d1_database_id)?);
+    let (status, key) = gh
+        .send(Method::GET, &format!("/repos/{repo}/actions/secrets/public-key"), None)
+        .await?;
+    if !status.is_success() {
+        return Err(api_error(status, &key).into());
+    }
+    let cf_token = create_actions_token(db, &repo).await?;
+    put_secret(&gh, &repo, &key, "CLOUDFLARE_API_TOKEN", &cf_token).await?;
+    log::info!("github: Actions token made again for {repo}");
+    Ok(())
 }
 
 /// DELETE that also accepts a reply without a result.
@@ -261,7 +204,7 @@ fn schedule_worker(db: &Db) -> String {
 /// (e.g. with a new token) replaces all of it.
 #[tauri::command]
 pub async fn github_link(app: AppHandle, token: String, repo: String) -> Result<GitHubStatus> {
-    let db = Db::open(&app)?;
+    let db = crate::db::open(&app)?;
     let gh = GitHub::new(&token);
     let repo = repo.trim().trim_matches('/');
     let valid = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
@@ -301,7 +244,7 @@ pub async fn github_link(app: AppHandle, token: String, repo: String) -> Result<
                 api_error(status, &body)
             )));
         }
-        s => return Err(api_error(s, &body)),
+        s => return Err(api_error(s, &body).into()),
     }
     // Checked before the Cloudflare token is made, so a missing permission
     // does not leave a token behind.
@@ -390,7 +333,7 @@ async fn check_contents(gh: &GitHub, repo: &str) -> Result<()> {
 /// Worker are left as they are.
 #[tauri::command]
 pub async fn github_set_token(app: AppHandle, token: String) -> Result<GitHubStatus> {
-    let db = Db::open(&app)?;
+    let db = crate::db::open(&app)?;
     let repo = setting(&db, keys::REPO)
         .await?
         .ok_or_else(|| Error::Invalid("このサイトは GitHub のリポジトリと連携していません".into()))?;

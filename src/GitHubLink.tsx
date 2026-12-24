@@ -519,7 +519,15 @@ function LinkedCard({ status, onDone }: { status: GitHubStatus; onDone: (s: GitH
         )}
       </dl>
       {status.dispatch_error && (
-        <Alert level="error" title="予約投稿の公開を始められませんでした">
+        <Alert
+          level="error"
+          title="予約投稿を自動で公開できませんでした"
+          actions={
+            <Button size="xs" variant="default" leftSection={<ExternalLink size={14} />} onClick={() => openUrl(`${repoUrl}/actions`)}>
+              Actions を開く
+            </Button>
+          }
+        >
           {status.dispatch_error}
         </Alert>
       )}

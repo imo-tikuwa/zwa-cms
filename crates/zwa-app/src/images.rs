@@ -4,28 +4,25 @@
 
 use std::path::PathBuf;
 
-use tauri::{AppHandle, Manager};
+use crate::context::Context;
+use crate::registry::Site;
 
-use crate::error::Result;
-use crate::settings::Site;
-
-fn cache_path(app: &AppHandle, site: &Site, max_width: u32, key: &str) -> Result<PathBuf> {
-    let mut path = app
-        .path()
-        .app_cache_dir()?
+fn cache_path(ctx: &Context, site: &Site, max_width: u32, key: &str) -> PathBuf {
+    let mut path = ctx
+        .cache_dir
         .join("resized")
         .join(&site.d1_database_id)
         .join(max_width.to_string());
     for seg in key.split('/') {
         path.push(seg);
     }
-    Ok(path)
+    path
 }
 
 /// Returns `bytes` resized to `max_width` when it is a wider JPEG/PNG,
 /// otherwise unchanged.
 pub async fn for_site(
-    app: &AppHandle,
+    ctx: &Context,
     site: &Site,
     key: &str,
     bytes: Vec<u8>,
@@ -34,9 +31,7 @@ pub async fn for_site(
     if !zwa_core::images::needs_resize(key, &bytes, max_width) {
         return bytes;
     }
-    let Ok(cache) = cache_path(app, site, max_width, key) else {
-        return bytes;
-    };
+    let cache = cache_path(ctx, site, max_width, key);
     if let Ok(cached) = std::fs::read(&cache) {
         return cached;
     }

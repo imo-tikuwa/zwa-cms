@@ -114,6 +114,7 @@ export function ThemeScreen({ siteId, onChanged }: { siteId: string; onChanged: 
   const [saveError, setSaveError] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [inAppPreview, setInAppPreview] = useState(loadInAppPreview);
 
   const load = async () => {
     setLoadError(null);
@@ -242,6 +243,31 @@ export function ThemeScreen({ siteId, onChanged }: { siteId: string; onChanged: 
           ]}
         />
         <div style={{ flex: 1 }} />
+        <Text size="xs" c="dimmed">
+          プレビュー
+        </Text>
+        <SegmentedControl
+          size="xs"
+          value={inAppPreview ? "on" : "off"}
+          onChange={(v) => {
+            setInAppPreview(v === "on");
+            saveInAppPreview(v === "on");
+          }}
+          data={[
+            { value: "on", label: "ON" },
+            { value: "off", label: "OFF" },
+          ]}
+        />
+        <Button
+          size="xs"
+          variant="subtle"
+          color="gray"
+          leftSection={<ExternalLink size={14} />}
+          disabled={!preview.url}
+          onClick={() => openUrl(preview.url!)}
+        >
+          ブラウザで開く
+        </Button>
         {unsaved > 0 && (
           <>
             <Badge variant="outline">未保存 {unsaved} 件</Badge>
@@ -271,8 +297,13 @@ export function ThemeScreen({ siteId, onChanged }: { siteId: string; onChanged: 
           {saveError}
         </Alert>
       )}
+      {!inAppPreview && preview.error && (
+        <Alert level="error" title="テンプレートのエラー。プレビューは直前の状態のままです">
+          {preview.error}
+        </Alert>
+      )}
       <div className="theme-body">
-        <div className="theme-side">
+        <div className={`theme-side${inAppPreview ? "" : " is-wide"}`}>
           {tab === "design" ? (
             <div className="theme-design">
               {design && <DesignSettings values={design} onChange={setDesign} />}
@@ -340,16 +371,11 @@ export function ThemeScreen({ siteId, onChanged }: { siteId: string; onChanged: 
             </>
           )}
         </div>
-        <div className="theme-preview">
+        {inAppPreview && <div className="theme-preview">
           <div className="theme-preview-bar">
             <Text size="xs" c="dimmed" style={{ flex: 1 }}>
               {preview.busy ? "プレビューを更新中…" : "プレビュー: 未保存の変更を含みます"}
             </Text>
-            {preview.url && (
-              <Button size="xs" variant="subtle" color="gray" leftSection={<ExternalLink size={14} />} onClick={() => openUrl(preview.url!)}>
-                ブラウザで開く
-              </Button>
-            )}
           </div>
           {preview.error && (
             <Alert level="error" title="テンプレートのエラー。プレビューは直前の状態のままです">
@@ -357,7 +383,7 @@ export function ThemeScreen({ siteId, onChanged }: { siteId: string; onChanged: 
             </Alert>
           )}
           {preview.url && <iframe className="theme-frame" src={preview.url} title="プレビュー" />}
-        </div>
+        </div>}
       </div>
       {adding && (
         <AddFileDialog
@@ -386,6 +412,26 @@ export function ThemeScreen({ siteId, onChanged }: { siteId: string; onChanged: 
       )}
     </div>
   );
+}
+
+// Whether the preview is shown next to the editor, per machine. When hidden
+// it is still rebuilt, for a browser tab opened on it.
+const IN_APP_PREVIEW_KEY = "zwa.theme.inAppPreview";
+
+function loadInAppPreview() {
+  try {
+    return localStorage.getItem(IN_APP_PREVIEW_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+function saveInAppPreview(on: boolean) {
+  try {
+    localStorage.setItem(IN_APP_PREVIEW_KEY, on ? "on" : "off");
+  } catch {
+    // Not fatal.
+  }
 }
 
 /**

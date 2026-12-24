@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { AppWindow, ExternalLink, FolderOpen, KeyRound, PenLine, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
+import { AppWindow, ExternalLink, FolderOpen, KeyRound, PenLine, Plug, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
+import { ApiConnections } from "./ApiConnections";
 import { AiStatus, MODEL_LABELS, aiStatus, deleteAiKey, setAiKey, setDefaultModel } from "./lib/ai";
 import { WindowPrefs, openLogDir, setWindowPrefs, windowPrefs } from "./lib/app";
 import { EditorMode, defaultEditorMode, setDefaultEditorMode } from "./lib/posts";
@@ -26,13 +27,14 @@ const CONSOLE_KEYS = "https://platform.claude.com/settings/keys";
 
 type Message = { error: boolean; text: string } | null;
 
-export type AppSettingsSection = "window" | "security" | "ai" | "editor";
+export type AppSettingsSection = "window" | "security" | "ai" | "editor" | "api";
 
 const SECTIONS: Section<AppSettingsSection>[] = [
   { key: "window", label: "ウィンドウと通知", icon: <AppWindow size={16} /> },
   { key: "security", label: "セキュリティ", icon: <ShieldCheck size={16} /> },
   { key: "ai", label: "AI アシスタント", icon: <Sparkles size={16} /> },
   { key: "editor", label: "編集画面", icon: <PenLine size={16} /> },
+  { key: "api", label: "外部ツール連携", icon: <Plug size={16} /> },
 ];
 
 type Props = {
@@ -68,6 +70,7 @@ export function AppSettings({ onKeyChange, section, onSection }: Props) {
         </>
       )}
       {section === "editor" && <EditorCard />}
+      {section === "api" && <ApiConnections />}
     </SectionLayout>
   );
 }

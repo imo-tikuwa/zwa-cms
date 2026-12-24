@@ -1,4 +1,5 @@
 mod ai;
+mod api_connection;
 mod auth;
 mod cloudflare;
 mod credential;
@@ -7,7 +8,6 @@ mod error;
 mod form_notify;
 mod forms;
 mod github;
-mod images;
 mod lock;
 mod media;
 mod migrations;
@@ -23,7 +23,12 @@ mod theme;
 mod tray;
 
 use log::LevelFilter;
-use tauri::{Manager, RunEvent};
+use tauri::{AppHandle, Manager, RunEvent};
+
+/// The shared operations' context (paths, keychain), set up at startup.
+pub(crate) fn ctx(app: &AppHandle) -> &zwa_app::Context {
+    app.state::<zwa_app::Context>().inner()
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -79,18 +84,29 @@ pub fn run() {
                 log::error!("panic: {info}\n{}", std::backtrace::Backtrace::force_capture());
                 default_hook(info);
             }));
+            app.manage(zwa_app::Context::new(
+                app.path().app_config_dir()?,
+                app.path().app_cache_dir()?,
+                app.path().app_local_data_dir()?,
+                Box::new(credential::Keychain),
+            ));
             tray::setup(app.handle())?;
             Ok(())
         })
         .on_window_event(tray::on_window_event)
         .manage(sitebuild::Preview::default())
         .manage(ai::Running::default())
-        .manage(migrations::Checked::default())
         .register_asynchronous_uri_scheme_protocol(media::SCHEME, media::protocol)
         .invoke_handler(tauri::generate_handler![
             auth::auth_status,
             github::github_status,
             github::github_check_token,
+            api_connection::api_connection_list,
+            api_connection::api_connection_code,
+            api_connection::api_connection_check_github,
+            api_connection::api_connection_create,
+            api_connection::api_connection_delete,
+            api_connection::external_change_state,
             github::github_link,
             github::github_set_token,
             auth::auth_sign_in_with_token,

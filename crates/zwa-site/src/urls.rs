@@ -181,6 +181,22 @@ pub fn file_for(url: &str) -> String {
     }
 }
 
+/// The path of `p` on the built site with the site's settings
+/// (`permalink.post`, `site.utc_offset`), as `build` computes it. `posts`
+/// needs the pages, for parents.
+pub fn path_for(
+    settings: &std::collections::BTreeMap<String, String>,
+    posts: &[&PostData],
+    p: &PostData,
+) -> String {
+    let setting = |k: &str| settings.get(k).map(String::as_str).filter(|v| !v.is_empty());
+    let offset = setting(crate::keys::UTC_OFFSET)
+        .and_then(crate::time::parse_offset)
+        .unwrap_or(540);
+    let pattern = setting(crate::keys::PERMALINK_POST).unwrap_or(crate::keys::DEFAULT_PERMALINK_POST);
+    Urls::new(pattern, offset, posts).post(p)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,3 +254,4 @@ mod tests {
         assert!(root_conflict("contact", "/{slug}/").is_none());
     }
 }
+
