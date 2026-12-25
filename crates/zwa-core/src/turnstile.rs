@@ -118,6 +118,7 @@ pub async fn backend(
     let Some(sitekey) = d1.setting(SITEKEY).await?.filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
+    let sitekey = crate::checked_id(sitekey)?;
     let widget = get(client, d1.account_id, &sitekey).await.map_err(|e| {
         if is_permission_error(&e) {
             Error::Invalid(

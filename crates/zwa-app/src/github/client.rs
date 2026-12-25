@@ -15,12 +15,18 @@ pub struct GitHub {
 impl GitHub {
     pub fn new(token: &str) -> Self {
         Self {
-            http: reqwest::Client::new(),
+            // Without these, a request that is never answered waits forever.
+            http: reqwest::Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(30))
+                .read_timeout(std::time::Duration::from_secs(120))
+                .build()
+                .expect("HTTP client"),
             token: token.trim().to_string(),
         }
     }
 
     pub async fn send(&self, method: Method, path: &str, body: Option<Value>) -> Result<(StatusCode, Value)> {
+        zwa_core::check_api_path(path)?;
         let mut req = self
             .http
             .request(method, format!("{API}{path}"))

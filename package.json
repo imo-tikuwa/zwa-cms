@@ -1,7 +1,7 @@
 {
   "name": "zwa-cms",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.5.0",
   "type": "module",
   "packageManager": "pnpm@11.28.8",
   "scripts": {

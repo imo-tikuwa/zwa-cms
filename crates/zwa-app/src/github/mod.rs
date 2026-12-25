@@ -9,6 +9,7 @@ use crate::error::Result;
 
 pub mod client;
 pub mod theme;
+pub mod zwa_version;
 
 /// `settings` keys (D1). `github.dispatched_at` / `github.dispatch_count` /
 /// `github.dispatch_error` are written by the scheduler Worker.

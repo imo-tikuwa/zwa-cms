@@ -118,7 +118,7 @@ async fn find_site(client: &Client, account: &str, site_id: &str) -> Result<Site
             Error::Invalid(format!(
                 "{name} は ZWA CMS のサイトではありません（{key} がありません）"
             ))
-        })?);
+        }).and_then(zwa_core::checked_id)?);
     }
     let [r2_bucket, worker_name] = <[String; 2]>::try_from(values).unwrap();
     Ok(Site {
@@ -158,6 +158,10 @@ async fn build(
     }
     let max_width = zwa_core::images::max_width(&data.settings);
     for key in &output.media {
+        if zwa_core::safe_join(out, key).is_none() {
+            eprintln!("警告: /{key} は使えないパスのため、公開に含めません");
+            continue;
+        }
         match client.r2_get(account, &site.r2_bucket, key).await {
             Ok(bytes) => {
                 let k = key.clone();
@@ -225,6 +229,7 @@ async fn run(args: Args) -> Result<()> {
                     theme_files: theme_files(args.theme.as_deref())?,
                     ..Default::default()
                 };
+                let theme = zwa_core::theme::fingerprint(&options.theme_files);
                 let snapshot_at = d1.now().await?;
                 let (_, paths) = build(&client, &account, &site, &args.out, options).await?;
                 let summary = zwa_core::deploy::deploy_dir(
@@ -237,7 +242,7 @@ async fn run(args: Args) -> Result<()> {
                     &|_| {},
                 )
                 .await?;
-                d1.mark_published(&snapshot_at, &paths).await?;
+                d1.mark_published(&snapshot_at, &paths, &theme).await?;
                 // For the next publish plan's list of changes (app or `zwa serve`).
                 let manifest = zwa_core::published::Manifest {
                     published_at: snapshot_at,

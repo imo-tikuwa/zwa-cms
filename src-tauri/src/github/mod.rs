@@ -83,6 +83,18 @@ pub async fn github_status(app: AppHandle) -> Result<GitHubStatus> {
     link_status(&crate::db::open(&app)?).await
 }
 
+/// Which zwa release the repository's workflow uses, and the newest one.
+#[tauri::command]
+pub async fn github_zwa_version(app: AppHandle) -> Result<zwa_app::github::zwa_version::ZwaVersion> {
+    Ok(zwa_app::github::zwa_version::get(crate::ctx(&app), &crate::db::open(&app)?).await?)
+}
+
+/// Makes the workflow use `version` (writes `zwa-version`, one commit).
+#[tauri::command]
+pub async fn github_set_zwa_version(app: AppHandle, version: String) -> Result<()> {
+    Ok(zwa_app::github::zwa_version::set(crate::ctx(&app), &crate::db::open(&app)?, &version).await?)
+}
+
 #[derive(Serialize)]
 pub struct TokenCheck {
     /// The GitHub user the token belongs to.
@@ -357,6 +369,7 @@ pub async fn github_set_token(app: AppHandle, token: String) -> Result<GitHubSta
 pub async fn unlink(db: &Db) -> Result<()> {
     let account = &db.site.account_id;
     if let Some(name) = setting(db, keys::SCHEDULE).await? {
+        let name = zwa_core::checked_id(name)?;
         match cf_delete(db, &format!("/accounts/{account}/workers/scripts/{name}")).await {
             // 10007: already gone.
             Err(Error::Cloudflare(m)) if !m.contains("10007") => return Err(Error::Cloudflare(m)),
@@ -364,7 +377,10 @@ pub async fn unlink(db: &Db) -> Result<()> {
         }
     }
     if let Some(id) = setting(db, keys::CF_TOKEN_ID).await?
-        && let Err(e) = cf_delete(db, &format!("/accounts/{account}/tokens/{id}")).await
+        && let Err(e) = match zwa_core::checked_id(id.clone()) {
+            Ok(id) => cf_delete(db, &format!("/accounts/{account}/tokens/{id}")).await,
+            Err(e) => Err(e.into()),
+        }
     {
         log::warn!("github: could not delete the Actions token {id}: {e}");
     }

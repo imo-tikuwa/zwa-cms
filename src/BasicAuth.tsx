@@ -106,7 +106,7 @@ export function BasicAuthCard() {
             />
             <PasswordInput
               label={user ? "新しいパスワード" : "パスワード"}
-              description="8 文字以上。閲覧者に伝えるので、ほかで使っていないものにしてください。"
+              description="8 文字以上。短いと推測されやすいので、16 文字以上をおすすめします。閲覧者に伝えるので、ほかで使っていないものにしてください。"
               value={password}
               autoComplete="new-password"
               onChange={(e) => setPassword(e.target.value)}

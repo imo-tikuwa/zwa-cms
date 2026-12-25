@@ -9,6 +9,7 @@
 #[cfg(windows)]
 mod hello;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng};
@@ -28,6 +29,15 @@ const SEALED: &str = "zwa-sealed:v1:";
 const DEFAULT_MINUTES: u32 = 30;
 
 static KEY: Mutex<Option<[u8; 32]>> = Mutex::new(None);
+/// The lock is on (`settings.lock_enabled`), so nothing may be stored in
+/// plain text.
+static ENABLED: AtomicBool = AtomicBool::new(false);
+
+/// At startup, before anything can be saved.
+pub fn init(app: &AppHandle) -> Result<()> {
+    ENABLED.store(settings::load(app)?.lock_enabled, Ordering::SeqCst);
+    Ok(())
+}
 
 fn key() -> Option<[u8; 32]> {
     *KEY.lock().unwrap()
@@ -46,11 +56,18 @@ pub fn open(stored: String) -> Result<String> {
     decrypt(&key, sealed).ok_or_else(|| Error::Invalid("保存されている認証情報を復号できません".into()))
 }
 
-/// The value to store for `secret`: encrypted while the lock is on.
-pub fn seal(secret: &str) -> String {
-    match key() {
-        Some(key) => encrypt(&key, secret),
-        None => secret.to_string(),
+/// The value to store for `secret`: encrypted while the lock is on. Fails
+/// while locked (e.g. a request that ends after locking), rather than storing
+/// it in plain text.
+pub fn seal(secret: &str) -> Result<String> {
+    seal_with(key(), ENABLED.load(Ordering::SeqCst), secret)
+}
+
+fn seal_with(key: Option<[u8; 32]>, enabled: bool, secret: &str) -> Result<String> {
+    match key {
+        Some(key) => Ok(encrypt(&key, secret)),
+        None if enabled => Err(Error::Locked),
+        None => Ok(secret.to_string()),
     }
 }
 
@@ -107,7 +124,8 @@ fn rewrite(old: Option<[u8; 32]>) -> Result<()> {
             }
             None => stored,
         };
-        entry.set_password(&seal(&plain))?;
+        // Plain text only while the lock is being turned on or off.
+        entry.set_password(&seal_with(key(), false, &plain)?)?;
     }
     Ok(())
 }
@@ -206,6 +224,7 @@ pub async fn lock_enable(app: AppHandle, window: WebviewWindow) -> Result<()> {
     }
     settings.lock_enabled = true;
     settings::save(&app, &settings)?;
+    ENABLED.store(true, Ordering::SeqCst);
     log::info!("lock: turned on");
     Ok(())
 }
@@ -224,6 +243,7 @@ pub fn lock_disable(app: AppHandle) -> Result<()> {
     }
     settings.lock_enabled = false;
     settings::save(&app, &settings)?;
+    ENABLED.store(false, Ordering::SeqCst);
     hello_delete();
     log::info!("lock: turned off");
     Ok(())
@@ -282,6 +302,7 @@ pub fn lock_reset(app: AppHandle) -> Result<()> {
     let mut settings = settings::load(&app)?;
     settings.lock_enabled = false;
     settings::save(&app, &settings)?;
+    ENABLED.store(false, Ordering::SeqCst);
     let mut registry = zwa_app::registry::load(crate::ctx(&app))?;
     registry.account_id = None;
     zwa_app::registry::save(crate::ctx(&app), &registry)?;
@@ -293,6 +314,13 @@ pub fn lock_reset(app: AppHandle) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn never_plain_while_locked() {
+        assert!(matches!(seal_with(None, true, "s"), Err(Error::Locked)));
+        assert_eq!(seal_with(None, false, "s").unwrap(), "s");
+        assert!(seal_with(Some([1; 32]), true, "s").unwrap().starts_with(SEALED));
+    }
 
     #[test]
     fn sealed_values_round_trip() {

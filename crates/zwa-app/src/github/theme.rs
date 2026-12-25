@@ -61,9 +61,9 @@ pub struct Snapshot {
 }
 
 pub struct Repo {
-    gh: GitHub,
-    name: String,
-    branch: String,
+    pub(crate) gh: GitHub,
+    pub(crate) name: String,
+    pub(crate) branch: String,
 }
 
 impl Repo {
@@ -174,13 +174,23 @@ pub struct Change {
     pub content: Option<String>,
 }
 
+/// Names Windows keeps for devices or changes when writing a file.
+fn is_windows_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || stem
+            .strip_prefix("COM")
+            .or_else(|| stem.strip_prefix("LPT"))
+            .is_some_and(|n| n.len() == 1 && n.chars().all(|c| c.is_ascii_digit()));
+    device || name.ends_with(['.', ' '])
+}
+
 pub(crate) fn check_path(path: &str) -> Result<()> {
     let ok = !path.is_empty()
         && !path.rsplit('/').next().is_some_and(|n| n.eq_ignore_ascii_case(GUIDE))
-        && !path.starts_with('/')
         && path
             .split('/')
-            .all(|p| !p.is_empty() && p != "." && p != ".." && !p.starts_with('.'));
+            .all(|p| zwa_core::is_safe_segment(p) && !p.starts_with('.') && !is_windows_name(p));
     if ok {
         Ok(())
     } else {
@@ -259,6 +269,16 @@ pub async fn last_changed(ctx: &Context, db: &Db) -> Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paths_that_leave_the_theme_are_refused() {
+        for ok in ["base.html", "img/bg.png", "fonts/a b.woff2", "icons/console.svg"] {
+            assert!(check_path(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", "README.md", "/a", "../a", "a/../b", ".git/config", "..\\..\\x.bat", "C:x", "a/nul.png", "a."] {
+            assert!(check_path(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn large_files_are_refused_before_saving() {

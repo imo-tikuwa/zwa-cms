@@ -1,6 +1,6 @@
 [package]
 name = "zwa-cms"
-version = "0.4.0"
+version = "0.5.0"
 description = "Zero Web Admin CMS desktop app"
 license = "MIT"
 edition = "2024"
@@ -32,14 +32,14 @@ keyring = { version = "3", features = ["apple-native", "windows-native", "sync-s
 sha2 = "0.11.1"
 imagesize = "0.15.0"
 percent-encoding = "2.3.2"
-zwa-site = { version = "0.4.0", path = "../crates/zwa-site" }
+zwa-site = { version = "0.5.0", path = "../crates/zwa-site" }
 tokio = { version = "1.54.1", features = ["net", "sync", "rt"] }
 tauri-plugin-single-instance = "2.5.4"
 tauri-plugin-window-state = "2.5.0"
 tauri-plugin-dialog = "=2.8.2"
 futures-util = "0.3.34"
-zwa-core = { version = "0.4.0", path = "../crates/zwa-core" }
-zwa-app = { version = "0.4.0", path = "../crates/zwa-app" }
+zwa-core = { version = "0.5.0", path = "../crates/zwa-core" }
+zwa-app = { version = "0.5.0", path = "../crates/zwa-app" }
 tauri-plugin-notification = "2.7.0"
 tauri-plugin-log = "2"
 log = "0.4"

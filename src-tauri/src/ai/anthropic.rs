@@ -50,7 +50,7 @@ pub fn load_key() -> Result<Option<String>> {
 }
 
 pub fn save_key(key: &str) -> Result<()> {
-    entry()?.set_password(&crate::lock::seal(key))?;
+    entry()?.set_password(&crate::lock::seal(key)?)?;
     Ok(())
 }
 

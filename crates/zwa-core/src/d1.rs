@@ -13,6 +13,8 @@ use crate::error::{Error, Result};
 /// A site's D1 database.
 /// Settings key: when the site was last published (see [`D1::mark_published`]).
 pub const PUBLISHED_AT: &str = "zwa.published_at";
+/// The theme's fingerprint (`theme::fingerprint`) at the last publish.
+pub const PUBLISHED_THEME: &str = "zwa.published_theme";
 
 pub struct D1<'a> {
     pub client: &'a Client,
@@ -66,12 +68,12 @@ impl D1<'_> {
     /// Stored in `settings` as [`PUBLISHED_AT`]. Also records each post's
     /// path on the site (`posts.live_path`, from the build's `paths`;
     /// `updated_at` is left alone so this doesn't count as an edit).
-    pub async fn mark_published(&self, at: &str, paths: &BTreeMap<i64, String>) -> Result<()> {
+    pub async fn mark_published(&self, at: &str, paths: &BTreeMap<i64, String>, theme: &str) -> Result<()> {
         self.query(
-            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+            "INSERT INTO settings (key, value) VALUES (?1, ?2), (?3, ?4)
              ON CONFLICT (key) DO UPDATE SET value = excluded.value,
                updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')",
-            &[json!(PUBLISHED_AT), json!(at)],
+            &[json!(PUBLISHED_AT), json!(at), json!(PUBLISHED_THEME), json!(theme)],
         )
         .await?;
         self.query(

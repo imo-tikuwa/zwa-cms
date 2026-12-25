@@ -68,7 +68,11 @@ export function render(template, target, ctx) {
 /** The request for one target: {url, headers, body}. */
 export function request(target, ctx) {
   if (target.kind === "discord") {
-    let content = text(target, ctx, (s) => `**${s}**`);
+    // What visitors typed is shown as typed: no links under other words, no
+    // bold that passes for a field name.
+    const esc = (s) => s.replace(/[\\`*~|[\]<]/g, "\\$&").replace(/^(\s*)([#>-])/gm, "$1\\$2");
+    const escaped = { ...ctx, values: ctx.values.map((v) => ({ ...v, value: esc(v.value) })) };
+    let content = text(target, escaped, (s) => `**${s}**`);
     if (content.length > DISCORD_LIMIT) content = content.slice(0, DISCORD_LIMIT - 1) + "…";
     return {
       url: target.url,

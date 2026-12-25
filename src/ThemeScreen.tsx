@@ -384,7 +384,15 @@ export function ThemeScreen({ siteId, onChanged }: { siteId: string; onChanged: 
               {preview.error}
             </Alert>
           )}
-          {preview.url && <iframe className="theme-frame" src={preview.url} title="プレビュー" />}
+          {preview.url && (
+            // No allow-top-navigation: a page in the preview must not replace the app.
+            <iframe
+              className="theme-frame"
+              src={preview.url}
+              title="プレビュー"
+              sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox"
+            />
+          )}
         </div>}
       </div>
       {adding && (

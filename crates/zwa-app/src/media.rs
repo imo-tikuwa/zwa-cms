@@ -69,18 +69,9 @@ fn sanitize_filename(name: &str, fallback: &str) -> String {
 }
 
 fn cache_path(ctx: &Context, site: &Site, key: &str) -> Result<PathBuf> {
-    let mut path = ctx
-        .cache_dir
-        .join("media")
-        .join(&site.d1_database_id);
-    for seg in key.split('/') {
-        // Keys come from our own sanitizer, but never let one escape the cache.
-        if seg.is_empty() || seg == "." || seg == ".." {
-            return Err(Error::Invalid("不正なメディアのパスです".into()));
-        }
-        path.push(seg);
-    }
-    Ok(path)
+    // Keys also come from post bodies and D1; never let one escape the cache.
+    zwa_core::safe_join(&ctx.cache_dir.join("media").join(&site.d1_database_id), key)
+        .ok_or_else(|| Error::Invalid("不正なメディアのパスです".into()))
 }
 
 /// Returns the object, from the local cache when possible.

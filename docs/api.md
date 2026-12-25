@@ -154,7 +154,7 @@ zwa config import < connection.txt
 
 ### サイト設定
 
-- `GET /v1/sites/{site}/settings`: 設定画面とデザイン設定の項目
+- `GET /v1/sites/{site}/settings`: 設定画面とデザイン設定の項目。値を設定していない項目は返しません（既定の値で動きます）
 - `PUT /v1/sites/{site}/settings`: 渡した項目だけを変えます。例 `{"site.title": "…"}`
 
 ### メディア

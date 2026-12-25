@@ -91,6 +91,7 @@ pub fn run() {
                 app.path().app_local_data_dir()?,
                 Box::new(credential::Keychain),
             ));
+            lock::init(app.handle())?;
             tray::setup(app.handle())?;
             Ok(())
         })
@@ -101,6 +102,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             auth::auth_status,
             github::github_status,
+            github::github_zwa_version,
+            github::github_set_zwa_version,
             github::github_check_token,
             api_connection::api_connection_list,
             api_connection::api_connection_code,

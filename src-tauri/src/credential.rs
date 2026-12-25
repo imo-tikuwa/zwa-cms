@@ -22,7 +22,7 @@ pub fn load() -> Result<Option<Credential>> {
 }
 
 pub fn save(credential: &Credential) -> Result<()> {
-    entry()?.set_password(&crate::lock::seal(&serde_json::to_string(credential)?))?;
+    entry()?.set_password(&crate::lock::seal(&serde_json::to_string(credential)?)?)?;
     Ok(())
 }
 

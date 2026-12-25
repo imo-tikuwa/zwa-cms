@@ -18,6 +18,27 @@ export type GitHubStatus = {
 };
 
 export const githubStatus = () => invoke<GitHubStatus>("github_status");
+
+/** Which zwa release the repository's workflow uses (zwa-version). */
+export type ZwaVersion = {
+  /** The workflow reads zwa-version; older repositories build zwa from main instead. */
+  pinned: boolean;
+  version: string | null;
+  latest: string | null;
+};
+export const githubZwaVersion = () => invoke<ZwaVersion>("github_zwa_version");
+export const githubSetZwaVersion = (version: string) => invoke<void>("github_set_zwa_version", { version });
+/** The template's workflow, for repositories made before it read zwa-version. */
+export const templateWorkflowUrl = () => `https://github.com/${TEMPLATE_REPO}/blob/main/.github/workflows/zwa-publish.yml`;
+/** v1.2.3 is newer than v1.2.2. Anything else compares as not newer. */
+export const isNewerVersion = (a: string, b: string) => {
+  const parse = (v: string) => /^v?(\d+)\.(\d+)\.(\d+)$/.exec(v.trim())?.slice(1).map(Number);
+  const x = parse(a);
+  const y = parse(b);
+  if (!x || !y) return false;
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
+  return false;
+};
 /** `repo` is `owner/name`, or just the name for the token's own account. */
 export const githubLink = (token: string, repo: string) => invoke<GitHubStatus>("github_link", { token, repo });
 /** Registers this PC's token for the linked repository. */

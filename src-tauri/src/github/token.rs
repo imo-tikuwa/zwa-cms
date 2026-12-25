@@ -27,7 +27,7 @@ fn save_all(tokens: &BTreeMap<String, String>) -> Result<()> {
             Err(e) => Err(e.into()),
         };
     }
-    entry()?.set_password(&crate::lock::seal(&serde_json::to_string(tokens)?))?;
+    entry()?.set_password(&crate::lock::seal(&serde_json::to_string(tokens)?)?)?;
     Ok(())
 }
 

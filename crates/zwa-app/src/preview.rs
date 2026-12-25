@@ -160,6 +160,15 @@ fn text_if_no_extension(path: &str, res: &mut Response) {
     }
 }
 
+/// Whether the request was made to this server by its own address. A page
+/// elsewhere can point its host name at 127.0.0.1 (DNS rebinding) and would
+/// then be allowed to read the drafts; its requests carry its own name.
+fn is_own_host(host: Option<&HeaderValue>, port: u16) -> bool {
+    let host = host.and_then(|h| h.to_str().ok()).unwrap_or_default();
+    host.rsplit_once(':')
+        .is_some_and(|(name, p)| p == port.to_string() && (name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost")))
+}
+
 async fn start(
     dir: PathBuf,
     appearance: Arc<std::sync::RwLock<String>>,
@@ -218,6 +227,15 @@ async fn start(
         .layer(SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
             HeaderValue::from_static("no-store"),
+        ))
+        .layer(axum::middleware::from_fn(
+            move |req: axum::extract::Request, next: axum::middleware::Next| async move {
+                if is_own_host(req.headers().get(header::HOST), addr.port()) {
+                    next.run(req).await
+                } else {
+                    (StatusCode::FORBIDDEN, "127.0.0.1 で開いてください").into_response()
+                }
+            },
         ));
     tokio::spawn(async move {
         if let Err(e) = axum::serve(listener, app).await {
@@ -250,6 +268,16 @@ mod tests {
         assert_eq!(find_redirect(RULES, "/b/").map(|r| r.1), Some(StatusCode::FOUND));
         assert_eq!(find_redirect(RULES, "/old/kyoto"), None);
         assert_eq!(find_redirect(RULES, "#"), None);
+    }
+
+    #[test]
+    fn only_its_own_address() {
+        let ok = |h: &str| is_own_host(Some(&HeaderValue::from_str(h).unwrap()), 4100);
+        assert!(ok("127.0.0.1:4100") && ok("localhost:4100"));
+        for bad in ["attacker.example", "attacker.example:4100", "127.0.0.1", "127.0.0.1:4101", "127.0.0.1.attacker.example:4100"] {
+            assert!(!ok(bad), "{bad}");
+        }
+        assert!(!is_own_host(None, 4100));
     }
 
     #[test]

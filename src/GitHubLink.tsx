@@ -17,7 +17,12 @@ import {
   githubLink,
   githubSetToken,
   githubStatus,
+  githubSetZwaVersion,
+  githubZwaVersion,
+  isNewerVersion,
   newRepoUrl,
+  templateWorkflowUrl,
+  type ZwaVersion,
   tokenName,
   tokenUrl,
 } from "./lib/github";
@@ -138,8 +143,80 @@ export function GitHubInfo() {
   return (
     <>
       <LinkedCard status={status} onDone={setStatus} />
+      <ZwaVersionCard />
       <TokenNote />
     </>
+  );
+}
+
+/** Which zwa release GitHub Actions uses for scheduled posts. */
+function ZwaVersionCard() {
+  const [info, setInfo] = useState<ZwaVersion | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    githubZwaVersion().then(setInfo, (e) => setError(String(e)));
+  }, []);
+
+  const raise = async (version: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await githubSetZwaVersion(version);
+      setInfo((i) => i && { ...i, version });
+      toast(`予約投稿で zwa ${version} を使うようにしました`);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const newer = info?.pinned && info.latest && (!info.version || isNewerVersion(info.latest, info.version)) ? info.latest : null;
+  return (
+    <Card title="予約投稿で使う zwa">
+      {error && <Alert level="error">{error}</Alert>}
+      {!info && !error && <Text c="dimmed">読み込み中…</Text>}
+      {info?.pinned && (
+        <Stack gap="xs">
+          <dl className="media-facts">
+            <dt>使う版</dt>
+            <dd>
+              <Code>{info.version ?? "未設定"}</Code>
+            </dd>
+          </dl>
+          {newer ? (
+            <Group gap="sm">
+              <Button size="xs" loading={busy} onClick={() => void raise(newer)}>
+                {newer} にする
+              </Button>
+              <Text size="xs" c="dimmed">
+                リポジトリの zwa-version を書き換えます。次の予約投稿から新しい版で公開します。
+              </Text>
+            </Group>
+          ) : (
+            info.latest && (
+              <Text size="xs" c="dimmed">
+                最新の版です。
+              </Text>
+            )
+          )}
+        </Stack>
+      )}
+      {info && !info.pinned && (
+        <Stack gap="xs">
+          <Text size="sm">このリポジトリのワークフローは古い形式で、予約投稿のたびに zwa の開発中のコードをビルドします。</Text>
+          <Text size="xs" c="dimmed">
+            版を選べるようにするには、GitHub でリポジトリの .github/workflows/zwa-publish.yml を、テンプレートの新しい内容に置き換えてください。
+          </Text>
+          <Group>
+            <Button size="xs" variant="default" leftSection={<ExternalLink size={14} />} onClick={() => void openUrl(templateWorkflowUrl())}>
+              テンプレートのワークフローを開く
+            </Button>
+          </Group>
+        </Stack>
+      )}
+    </Card>
   );
 }
 

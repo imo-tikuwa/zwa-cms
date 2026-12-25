@@ -7,16 +7,13 @@ use std::path::PathBuf;
 use crate::context::Context;
 use crate::registry::Site;
 
-fn cache_path(ctx: &Context, site: &Site, max_width: u32, key: &str) -> PathBuf {
-    let mut path = ctx
+fn cache_path(ctx: &Context, site: &Site, max_width: u32, key: &str) -> Option<PathBuf> {
+    let dir = ctx
         .cache_dir
         .join("resized")
         .join(&site.d1_database_id)
         .join(max_width.to_string());
-    for seg in key.split('/') {
-        path.push(seg);
-    }
-    path
+    zwa_core::safe_join(&dir, key)
 }
 
 /// Returns `bytes` resized to `max_width` when it is a wider JPEG/PNG,
@@ -31,7 +28,9 @@ pub async fn for_site(
     if !zwa_core::images::needs_resize(key, &bytes, max_width) {
         return bytes;
     }
-    let cache = cache_path(ctx, site, max_width, key);
+    let Some(cache) = cache_path(ctx, site, max_width, key) else {
+        return bytes;
+    };
     if let Ok(cached) = std::fs::read(&cache) {
         return cached;
     }

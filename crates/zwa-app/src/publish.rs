@@ -295,7 +295,8 @@ async fn publish_locked(
     )
     .await?;
     progress(Progress::stage("仕上げています"));
-    db.d1().mark_published(&snapshot_at, &build.paths).await?;
+    let theme = zwa_core::theme::fingerprint(&prepared.options.theme_files);
+    db.d1().mark_published(&snapshot_at, &build.paths, &theme).await?;
     let manifest = Manifest {
         published_at: snapshot_at,
         files: files.into_iter().collect(),
@@ -370,10 +371,11 @@ pub async fn status(ctx: &Context, db: &Db) -> Result<PublishStatus> {
         && db
             .rows::<Count>(
                 "SELECT COUNT(*) AS n FROM settings
-                  WHERE updated_at > ?1 AND key NOT IN (?2, ?3, ?4) AND key NOT LIKE 'ai.%' AND key NOT LIKE 'github.%'",
+                  WHERE updated_at > ?1 AND key NOT IN (?2, ?3, ?4, ?5) AND key NOT LIKE 'ai.%' AND key NOT LIKE 'github.%'",
                 &[
                     at,
                     serde_json::json!(zwa_core::d1::PUBLISHED_AT),
+                    serde_json::json!(zwa_core::d1::PUBLISHED_THEME),
                     serde_json::json!(zwa_core::publish_lock::KEY),
                     serde_json::json!(crate::external_change::KEY),
                 ],
@@ -389,18 +391,33 @@ pub async fn status(ctx: &Context, db: &Db) -> Result<PublishStatus> {
     })
 }
 
-/// `theme/` got a commit after the last publish. Errors (e.g. no GitHub token
-/// on this PC) count as no change; publishing reports them.
+/// `theme/` differs from what the last publish used. A commit after the
+/// publish is checked against the recorded fingerprint, so a theme changed
+/// and changed back does not count; without one (published by an older
+/// version) any later commit counts. Errors (e.g. no GitHub token on this
+/// PC) count as no change; publishing reports them.
 async fn theme_changed(ctx: &Context, db: &Db, published_at: Option<&str>) -> bool {
     let Some(published_at) = published_at else { return false };
-    match crate::github::theme::last_changed(ctx, db).await {
-        Ok(Some(changed)) => changed.as_str() > published_at,
-        Ok(None) => false,
-        Err(e) => {
-            log::warn!("publish status: could not check the theme on GitHub: {e}");
-            false
+    let result = async {
+        let Some(changed) = crate::github::theme::last_changed(ctx, db).await? else {
+            return Ok(false);
+        };
+        if changed.as_str() <= published_at {
+            return Ok(false);
+        }
+        match db.d1().setting(zwa_core::d1::PUBLISHED_THEME).await? {
+            Some(recorded) => {
+                let files = crate::theme::load_files(ctx, db).await?;
+                Ok(zwa_core::theme::fingerprint(&files) != recorded)
+            }
+            None => Ok(true),
         }
     }
+    .await;
+    result.unwrap_or_else(|e: crate::error::Error| {
+        log::warn!("publish status: could not check the theme on GitHub: {e}");
+        false
+    })
 }
 
 #[cfg(test)]

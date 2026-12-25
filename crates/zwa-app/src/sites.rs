@@ -252,11 +252,11 @@ pub async fn connect(ctx: &Context, database_id: &str) -> Result<SitesState> {
     register(
         ctx,
         Site {
-            id: get(KEY_SITE_ID).ok_or_else(not_a_site)?,
+            id: zwa_core::checked_id(get(KEY_SITE_ID).ok_or_else(not_a_site)?)?,
             title: get(KEY_TITLE).unwrap_or_else(|| db.name.clone()),
             account_id,
-            r2_bucket: get(KEY_R2_BUCKET).ok_or_else(not_a_site)?,
-            worker_name: get(KEY_WORKER_NAME).ok_or_else(not_a_site)?,
+            r2_bucket: zwa_core::checked_id(get(KEY_R2_BUCKET).ok_or_else(not_a_site)?)?,
+            worker_name: zwa_core::checked_id(get(KEY_WORKER_NAME).ok_or_else(not_a_site)?)?,
             d1_database_id: db.uuid,
             d1_database_name: db.name,
         },

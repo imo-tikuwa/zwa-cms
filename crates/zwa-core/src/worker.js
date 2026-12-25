@@ -64,18 +64,32 @@ const reply = (status, body) =>
   Response.json(body, { status, headers: { "cache-control": "no-store" } });
 const fail = (status, error) => reply(status, { ok: false, error });
 
+/** The body, or null over MAX_BODY. Counted while reading, since a request may leave out content-length. */
+async function readBody(request) {
+  if (Number(request.headers.get("content-length") || 0) > MAX_BODY) return null;
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request.body ?? []) {
+    size += chunk.byteLength;
+    if (size > MAX_BODY) return null;
+    chunks.push(chunk);
+  }
+  return new Blob(chunks);
+}
+
 async function submit(request, env, ctx, url, formId) {
   if (request.method !== "POST") return fail(405, "POST で送信してください");
   // Only the site's own pages may post here.
   const origin = request.headers.get("origin");
   if (origin && origin !== url.origin) return fail(403, "このページからは送信できません");
-  if (Number(request.headers.get("content-length") || 0) > MAX_BODY) {
-    return fail(413, "入力が長すぎます");
-  }
 
   let data;
   try {
-    data = await request.formData();
+    const body = await readBody(request);
+    if (!body) return fail(413, "入力が長すぎます");
+    data = await new Response(body, {
+      headers: { "content-type": request.headers.get("content-type") || "" },
+    }).formData();
   } catch {
     return fail(400, "送信内容を読み取れません");
   }
@@ -99,7 +113,7 @@ async function submit(request, env, ctx, url, formId) {
   for (const f of fields) {
     if (CHOICES.includes(f.type)) {
       // Only the form's own choices; checkboxes may send several.
-      const picked = data.getAll(`f_${f.id}`).filter((v) => typeof v === "string" && v !== "");
+      const picked = [...new Set(data.getAll(`f_${f.id}`).filter((v) => typeof v === "string" && v !== ""))];
       if (picked.some((v) => !(f.options ?? []).includes(v)) || (f.type !== "checkboxes" && picked.length > 1)) {
         return fail(400, `「${f.label}」の選択が正しくありません。ページを再読み込みしてください`);
       }
@@ -108,7 +122,10 @@ async function submit(request, env, ctx, url, formId) {
       continue;
     }
     const raw = data.get(`f_${f.id}`);
-    const value = typeof raw === "string" ? raw.trim() : "";
+    let value = typeof raw === "string" ? raw.trim() : "";
+    // A line break in a one-line field could pass for another field in the
+    // notification and the list.
+    if (f.type !== "textarea") value = value.replace(/[\p{Cc}\u2028\u2029]+/gu, " ");
     if (f.required && !value) {
       return fail(400, f.type === "checkbox" ? `「${f.label}」にチェックしてください` : `「${f.label}」を入力してください`);
     }

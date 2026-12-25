@@ -82,10 +82,9 @@ impl Db {
 /// Slugs end up in URL paths, so reject characters that would break them.
 pub fn check_slug(slug: &str) -> Result<()> {
     let slug = slug.trim();
-    if slug.is_empty() || slug.contains(['/', '?', '#', '%']) || slug.contains(char::is_whitespace)
-    {
+    if slug.contains(['?', '#', '%']) || slug.contains(char::is_whitespace) || !zwa_core::is_safe_segment(slug) {
         return Err(Error::Invalid(
-            "スラッグを入力してください（空白と / ? # % は使えません）".into(),
+            "スラッグを入力してください（空白と / \\ : ? # % は使えません）".into(),
         ));
     }
     Ok(())

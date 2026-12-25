@@ -97,6 +97,7 @@ impl Client {
         path: &str,
         body: Option<Value>,
     ) -> Result<T> {
+        crate::check_api_path(path)?;
         let mut req = self
             .http
             .request(method, format!("{API_BASE}{path}"))
@@ -185,7 +186,7 @@ impl Client {
 
     /// Object endpoints are the ones `wrangler r2 object` uses with an API
     /// token. They are not part of the documented v4 API reference.
-    fn r2_object_path(account_id: &str, bucket: &str, key: &str) -> String {
+    fn r2_object_url(account_id: &str, bucket: &str, key: &str) -> Result<String> {
         let key = key
             .split('/')
             .map(|seg| {
@@ -194,7 +195,9 @@ impl Client {
             })
             .collect::<Vec<_>>()
             .join("/");
-        format!("{API_BASE}/accounts/{account_id}/r2/buckets/{bucket}/objects/{key}")
+        let path = format!("/accounts/{account_id}/r2/buckets/{bucket}/objects/{key}");
+        crate::check_api_path(&path)?;
+        Ok(format!("{API_BASE}{path}"))
     }
 
     pub async fn r2_put(
@@ -207,7 +210,7 @@ impl Client {
     ) -> Result<()> {
         let res = self
             .http
-            .put(Self::r2_object_path(account_id, bucket, key))
+            .put(Self::r2_object_url(account_id, bucket, key)?)
             .bearer_auth(&self.token)
             .header(reqwest::header::CONTENT_TYPE, content_type)
             .body(bytes)
@@ -219,7 +222,7 @@ impl Client {
     pub async fn r2_get(&self, account_id: &str, bucket: &str, key: &str) -> Result<Vec<u8>> {
         let res = self
             .http
-            .get(Self::r2_object_path(account_id, bucket, key))
+            .get(Self::r2_object_url(account_id, bucket, key)?)
             .bearer_auth(&self.token)
             .send()
             .await?;
@@ -229,7 +232,7 @@ impl Client {
     pub async fn r2_delete(&self, account_id: &str, bucket: &str, key: &str) -> Result<()> {
         let res = self
             .http
-            .delete(Self::r2_object_path(account_id, bucket, key))
+            .delete(Self::r2_object_url(account_id, bucket, key)?)
             .bearer_auth(&self.token)
             .send()
             .await?;
@@ -269,6 +272,7 @@ impl Client {
         form: reqwest::multipart::Form,
         bearer: Option<&str>,
     ) -> Result<T> {
+        crate::check_api_path(path)?;
         let res = self
             .http
             .request(method, format!("{API_BASE}{path}"))
@@ -279,7 +283,7 @@ impl Client {
         let status = res.status();
         let text = res.text().await?;
         let body: Envelope<T> = serde_json::from_str(&text)
-            .map_err(|_| Error::Cloudflare(format!("HTTP {status}: {text}")))?;
+            .map_err(|e| Error::Cloudflare(format!("HTTP {status}（応答を読めませんでした: {e}）")))?;
         if !body.success {
             let detail = body
                 .errors
@@ -321,6 +325,16 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn media_keys_stay_in_the_bucket() {
+        let url = |key| Client::r2_object_url("acc", "b", key);
+        assert_eq!(
+            url("media/2026/12/写真 1.jpg").unwrap(),
+            format!("{API_BASE}/accounts/acc/r2/buckets/b/objects/media/2026/12/%E5%86%99%E7%9C%9F%201%2Ejpg"),
+        );
+        assert!(url("media/../../../../d1/database/x").is_err());
+    }
 
     #[test]
     fn envelope_with_null_errors() {

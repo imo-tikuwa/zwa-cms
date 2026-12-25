@@ -86,6 +86,11 @@ pub async fn save(ctx: &Context, db: &Db, values: BTreeMap<String, String>) -> R
                 "パーマリンクには {slug} か {id} を含めてください".into(),
             ));
         }
+        if key == keys::PERMALINK_POST
+            && value.split('/').any(|seg| !seg.is_empty() && !zwa_core::is_safe_segment(seg))
+        {
+            return Err(Error::Invalid("パーマリンクに \\ : や .. は使えません".into()));
+        }
         if key == keys::ACCENT_COLOR && !value.is_empty() {
             let hex = value.strip_prefix('#').unwrap_or("");
             if !(matches!(hex.len(), 3 | 6) && hex.chars().all(|c| c.is_ascii_hexdigit())) {
