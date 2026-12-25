@@ -1,5 +1,7 @@
-# Builds the `zwa` CLI for Linux and attaches it to a GitHub release
-# when a version tag (v1.2.3) is pushed. Pushes to main build nothing.
+# On a version tag (v1.2.3): checks that the tag matches the version in
+# Cargo.toml, package.json and tauri.conf.json, creates the release, then
+# attaches the Linux CLI and the Windows app installer. Pushes to main
+# build nothing.
 name: release
 
 on:
@@ -10,7 +12,43 @@ permissions:
   contents: write
 
 jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          # A suffix (v1.2.3-test1) is allowed and ignored.
+          want="${TAG#v}"
+          want="${want%%-*}"
+          fail=0
+          for f in crates/zwa-cli/Cargo.toml src-tauri/Cargo.toml; do
+            got=$(grep -m1 '^version = ' "$f" | cut -d'"' -f2)
+            [ "$got" = "$want" ] || { echo "::error::$f is $got, the tag is $TAG"; fail=1; }
+          done
+          for f in package.json src-tauri/tauri.conf.json; do
+            got=$(jq -r .version "$f")
+            [ "$got" = "$want" ] || { echo "::error::$f is $got, the tag is $TAG"; fail=1; }
+          done
+          exit $fail
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # v0.x is marked as a pre-release.
+          flags=""
+          case "$TAG" in v0.*) flags="--prerelease" ;; esac
+          gh release create "$TAG" --title "$TAG" $flags --notes \
+            "- zwa-$TAG-x86_64-linux.tar.gz: the zwa CLI for Linux (x86_64, glibc 2.34 or later)
+          - zwa-cms-$TAG-windows-x64-setup.exe: the desktop app for Windows (not code signed, so Windows may warn before it runs)"
+
   linux-x86_64:
+    needs: release
     # The oldest supported runner, so the binary runs on older glibc too.
     runs-on: ubuntu-22.04
     steps:
@@ -33,13 +71,40 @@ jobs:
           echo "glibc: $(objdump -T "$name/zwa" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
           echo "NAME=$name" >> "$GITHUB_ENV"
 
-      - name: Release
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" "$NAME.tar.gz" "$NAME.tar.gz.sha256"
+
+  windows-x64:
+    needs: release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The version comes from "packageManager" in package.json.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm tauri build --bundles nsis
+
+      - name: Upload
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          # v0.x is marked as a pre-release.
-          flags=""
-          case "$TAG" in v0.*) flags="--prerelease" ;; esac
-          gh release create "$TAG" "$NAME.tar.gz" "$NAME.tar.gz.sha256" \
-            --title "$TAG" --notes "Linux x86_64 build of the zwa CLI for $TAG." $flags
+          exe=$(ls target/release/bundle/nsis/*-setup.exe | head -n 1)
+          name="zwa-cms-${TAG}-windows-x64-setup.exe"
+          cp "$exe" "$name"
+          sha256sum "$name" > "$name.sha256"
+          gh release upload "$TAG" "$name" "$name.sha256"

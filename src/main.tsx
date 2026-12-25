@@ -14,9 +14,11 @@ import { ErrorBoundary } from "./ui/ErrorBoundary";
 import { LockGate } from "./ui/LockGate";
 import { ToastHost } from "./ui/Toast";
 import { forwardConsoleToLog } from "./lib/log";
+import { limitContextMenu } from "./lib/contextMenu";
 import { syncPreviewAppearance } from "./lib/preview";
 
 forwardConsoleToLog();
+limitContextMenu();
 
 if (import.meta.env.DEV) document.documentElement.dataset.dev = "";
 

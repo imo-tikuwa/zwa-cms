@@ -111,6 +111,8 @@ pub struct WindowPrefs {
     notify_off: bool,
     #[serde(default)]
     sound_off: bool,
+    #[serde(default)]
+    update_check_off: bool,
 }
 
 #[tauri::command]
@@ -121,6 +123,7 @@ pub fn window_prefs_get(app: AppHandle) -> Result<WindowPrefs> {
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
         notify_off: s.notify_off,
         sound_off: s.sound_off,
+        update_check_off: s.update_check_off,
     })
 }
 
@@ -130,6 +133,7 @@ pub fn window_prefs_set(app: AppHandle, prefs: WindowPrefs) -> Result<()> {
     s.keep_in_tray = prefs.keep_in_tray;
     s.notify_off = prefs.notify_off;
     s.sound_off = prefs.sound_off;
+    s.update_check_off = prefs.update_check_off;
     settings::save(&app, &s)?;
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         tray.set_visible(prefs.keep_in_tray)?;

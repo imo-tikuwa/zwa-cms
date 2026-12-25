@@ -1,6 +1,6 @@
 [package]
 name = "zwa-site"
-version = "0.2.0"
+version = "0.3.1"
 description = "Static site generator for Zero Web Admin CMS"
 license = "MIT"
 edition = "2024"

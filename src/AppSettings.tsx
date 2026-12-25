@@ -303,6 +303,12 @@ function WindowCard() {
             checked={!prefs.sound_off}
             onChange={(e) => update({ sound_off: !e.currentTarget.checked })}
           />
+          <Switch
+            label="新しい版の確認"
+            description="1 日に 1 回、GitHub で新しい版が出ていないか確認し、出ていればタイトルバーで知らせます。更新は、知らせから開くページでインストーラーをダウンロードして行います。"
+            checked={!prefs.update_check_off}
+            onChange={(e) => update({ update_check_off: !e.currentTarget.checked })}
+          />
         </Stack>
       )}
       {error && <Alert level="error">{error}</Alert>}

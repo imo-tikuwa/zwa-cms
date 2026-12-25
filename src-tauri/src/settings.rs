@@ -31,6 +31,14 @@ pub struct Settings {
     /// Minutes without use before locking (0 = only at startup). Unset = 30.
     #[serde(default)]
     pub lock_minutes: Option<u32>,
+    /// Don't look for a newer version on GitHub (src/update_check.rs).
+    #[serde(default)]
+    pub update_check_off: bool,
+    /// When GitHub was last asked (Unix seconds), and what it said.
+    #[serde(default)]
+    pub update_checked_at: Option<u64>,
+    #[serde(default)]
+    pub update_latest: Option<crate::update_check::Latest>,
     /// The rest of the file (the registry), written back unchanged.
     #[serde(flatten)]
     rest: Map<String, Value>,

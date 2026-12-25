@@ -21,6 +21,7 @@ mod sites;
 mod taxonomy;
 mod theme;
 mod tray;
+mod update_check;
 
 use log::LevelFilter;
 use tauri::{AppHandle, Manager, RunEvent};
@@ -173,6 +174,7 @@ pub fn run() {
             migrations::site_migrate,
             tray::window_prefs_get,
             tray::window_prefs_set,
+            update_check::update_check,
             tray::app_quit,
             tray::log_dir_open,
             lock::lock_status,
