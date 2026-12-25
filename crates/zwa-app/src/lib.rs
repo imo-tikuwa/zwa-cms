@@ -28,6 +28,7 @@ pub mod sitebuild;
 pub mod sites;
 pub mod taxonomy;
 pub mod theme;
+pub mod theme_draft;
 
 pub use context::{Context, Credential, Secrets};
 pub use error::{Error, Result};

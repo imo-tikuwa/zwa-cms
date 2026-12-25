@@ -369,6 +369,8 @@ export default function App() {
       <TitleBar
         subtitle={site?.title}
         onOpenSettings={() => setView({ kind: "app", section: view.kind === "app" ? view.section : "window" })}
+        onOpenConnections={() => setView({ kind: "app", section: "api" })}
+        recheck={view.kind === "app" ? `app:${view.section}` : view.kind}
       />
       <div className="shell">
         {/* Folded: icons only, opening over the screen while the pointer is on it. */}

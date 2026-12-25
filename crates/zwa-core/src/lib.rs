@@ -9,6 +9,7 @@ pub mod error;
 pub mod images;
 pub mod publish_lock;
 pub mod published;
+pub mod release;
 pub mod theme;
 pub mod turnstile;
 

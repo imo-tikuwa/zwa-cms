@@ -28,6 +28,8 @@ const EDITABLE: &[&str] = &[
     keys::FAVICON,
     keys::FOOTER_TEXT,
     keys::CUSTOM_CSS,
+    keys::HEAD_CODE,
+    keys::BODY_CODE,
     keys::COLOR_MODE,
     keys::BRIGHTNESS,
     keys::COLOR_SWITCH,
@@ -57,8 +59,8 @@ pub async fn save(ctx: &Context, db: &Db, values: BTreeMap<String, String>) -> R
         if !EDITABLE.contains(&key.as_str()) {
             return Err(Error::Invalid(format!("変更できない設定です: {key}")));
         }
-        // Custom CSS keeps its formatting.
-        let value = if key == keys::CUSTOM_CSS {
+        // Code keeps its formatting.
+        let value = if matches!(key.as_str(), keys::CUSTOM_CSS | keys::HEAD_CODE | keys::BODY_CODE) {
             value.as_str()
         } else {
             value.trim()

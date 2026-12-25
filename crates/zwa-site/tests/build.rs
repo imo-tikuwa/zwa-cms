@@ -147,6 +147,14 @@ async fn applies_theme_files_and_design_settings() {
     );
     data.settings
         .insert("theme.footer_text".into(), "<b>フッター</b>".into());
+    data.settings.insert(
+        "theme.head_code".into(),
+        r#"<meta name="verify" content="x">"#.into(),
+    );
+    data.settings.insert(
+        "theme.body_code".into(),
+        "<script>window.counted = 1</script>".into(),
+    );
     let mut options = BuildOptions::default();
     options
         .theme_files
@@ -154,6 +162,10 @@ async fn applies_theme_files_and_design_settings() {
     options
         .theme_files
         .insert("img/bg.png".into(), vec![1, 2, 3]);
+    options.theme_files.insert(
+        "hero.css".into(),
+        b".hero{background:url(\"/media/2026/10/hero.jpg\")}".to_vec(),
+    );
     let out = build(&data, &options).await.unwrap();
     let home = String::from_utf8(out.files["index.html"].clone()).unwrap();
     assert!(home.contains("--accent: #ff0066"));
@@ -163,9 +175,24 @@ async fn applies_theme_files_and_design_settings() {
         "custom CSS cannot close the style block"
     );
     assert!(home.contains("&lt;b&gt;フッター"), "footer text is escaped");
+    let head_end = home.find("</head>").unwrap();
+    assert!(
+        home[..head_end].contains(r#"<meta name="verify" content="x">"#),
+        "head code goes into <head> as is"
+    );
+    assert!(
+        home.trim_end()
+            .ends_with("<script>window.counted = 1</script>\n</body>\n</html>"),
+        "body code goes last in <body>: {}",
+        &home[home.len().saturating_sub(120)..]
+    );
     assert_eq!(out.files["404.html"], "custom テストサイト".as_bytes());
     assert_eq!(out.files["theme/img/bg.png"], vec![1, 2, 3]);
     assert!(out.media.contains("media/2026/10/logo.png"));
+    assert!(
+        out.media.contains("media/2026/10/hero.jpg"),
+        "media referenced from theme CSS is shipped"
+    );
 }
 
 #[test]

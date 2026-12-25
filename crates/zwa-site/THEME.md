@@ -24,6 +24,14 @@
 
 上記以外の `.html` は部品として `{% include "header.html" %}` などで読み込めます。画像やフォントなど `.html` / `style.css` 以外のファイルは `/theme/<パス>` で公開されます（例: `img/bg.png` → `/theme/img/bg.png`）。
 
+テーマに置く画像は、アイコンや背景の模様などデザインの部品に限ってください。1 ファイル 1 MB までで、超えるとアプリや API から保存できません。テーマのファイルは Git の履歴に残り続けるため、表紙（ヒーロー）の写真のように大きい画像や、後で差し替える画像はメディアにアップロードし、CSS やテンプレートから `/media/...` で参照します。
+
+```css
+.hero { background-image: url("/media/2026/12/hero.jpg"); }
+```
+
+テンプレートと CSS（`style.css` やテーマの `.css`）から参照したメディアは、公開するときにサイトに含まれます。
+
 ## テンプレートの書き方
 
 [Jinja2](https://jinja.palletsprojects.com/) 互換の記法（[MiniJinja](https://docs.rs/minijinja/)）です。
@@ -44,6 +52,7 @@
 | `site.search` | サイト内検索が有効なら true（無効なら `/search/` と検索用の索引は出力されません） |
 | `site.categories` | 記事のあるカテゴリー（`title`, `url`）の一覧 |
 | `site.accent_color` / `site.logo` / `site.favicon` / `site.footer_text` / `site.custom_css` | 「テーマ」画面のデザイン設定（未設定なら空） |
+| `site.head_code` / `site.body_code` | デザイン設定の「head に追加するコード」「body の最後に追加するコード」。既定の `base.html` は `</head>` と `</body>` の直前にそのまま出力します。`base.html` を置き換えるときは、同じ場所に `{{ site.head_code }}` と `{{ site.body_code }}` を書いてください |
 | `site.color_mode` | ライト・ダークの設定。`"system"`（閲覧者の OS に合わせる）/ `"light"` / `"dark"` |
 | `site.brightness` | 明るさの設定。`"-1"`（暗め）/ `"0"` / `"1"`（明るめ） |
 | `site.color_switch` | 閲覧者が切り替えられるなら true。上の 2 つは最初の表示になる |

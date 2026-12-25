@@ -23,6 +23,32 @@ use crate::error::{Error, Result};
 const DIR: &str = "theme";
 const GUIDE: &str = "README.md";
 const MAX_FILES: usize = 300;
+/// Largest file the theme accepts. Themes are for templates, CSS and small
+/// design parts (icons, patterns, fonts); bigger images belong in the media
+/// library, where they can be replaced without a commit.
+pub const MAX_FILE_BYTES: usize = 1024 * 1024;
+const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico", "tif", "tiff", "heic"];
+
+/// Checks one file's contents (Base64) before anything is sent to GitHub.
+fn check_content(path: &str, content: &str) -> Result<()> {
+    let bytes = STANDARD
+        .decode(content.trim())
+        .map_err(|_| Error::Invalid(format!("テーマのファイル {path} の内容が Base64 として読めません")))?;
+    if bytes.len() <= MAX_FILE_BYTES {
+        return Ok(());
+    }
+    let size = format!("{} KB", bytes.len().div_ceil(1024));
+    let image = path
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| IMAGE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()));
+    Err(Error::Invalid(if image {
+        format!(
+            "{path} は {size} で、テーマに置ける上限の 1 MB を超えています。大きい画像はメディアにアップロードし、CSS やテンプレートから /media/... で参照してください。参照した画像は公開に含まれます"
+        )
+    } else {
+        format!("{path} は {size} で、テーマに置ける上限の 1 MB を超えています")
+    }))
+}
 
 /// The theme as read from the repository.
 #[derive(Serialize)]
@@ -148,7 +174,7 @@ pub struct Change {
     pub content: Option<String>,
 }
 
-fn check_path(path: &str) -> Result<()> {
+pub(crate) fn check_path(path: &str) -> Result<()> {
     let ok = !path.is_empty()
         && !path.rsplit('/').next().is_some_and(|n| n.eq_ignore_ascii_case(GUIDE))
         && !path.starts_with('/')
@@ -169,6 +195,12 @@ pub async fn save(ctx: &Context, db: &Db, base: &str, changes: &[Change], messag
     if changes.is_empty() {
         return Err(Error::Invalid("保存する変更がありません".into()));
     }
+    for c in changes {
+        check_path(&c.path)?;
+        if let Some(content) = &c.content {
+            check_content(&c.path, content)?;
+        }
+    }
     let repo = Repo::open(ctx, db).await?;
     let head = repo.head().await?;
     let (root, theme_now) = repo.trees(&head).await?;
@@ -183,7 +215,6 @@ pub async fn save(ctx: &Context, db: &Db, base: &str, changes: &[Change], messag
 
     let mut entries = Vec::new();
     for c in changes {
-        check_path(&c.path)?;
         let path = format!("{DIR}/{}", c.path);
         let sha = match &c.content {
             Some(content) => {
@@ -223,4 +254,22 @@ pub async fn last_changed(ctx: &Context, db: &Db) -> Result<Option<String>> {
         .get(&format!("/commits?sha={}&path={DIR}&per_page=1", repo.branch))
         .await?;
     Ok(commits[0]["commit"]["committer"]["date"].as_str().map(String::from))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_files_are_refused_before_saving() {
+        let small = STANDARD.encode(vec![0u8; MAX_FILE_BYTES]);
+        let large = STANDARD.encode(vec![0u8; MAX_FILE_BYTES + 1]);
+        assert!(check_content("img/icon.png", &small).is_ok());
+        assert!(check_content("fonts/a.woff2", &small).is_ok());
+        let msg = check_content("img/hero.JPG", &large).unwrap_err().to_string();
+        assert!(msg.contains("メディアにアップロード"), "{msg}");
+        let msg = check_content("fonts/a.woff2", &large).unwrap_err().to_string();
+        assert!(!msg.contains("メディア"), "{msg}");
+        assert!(check_content("style.css", "not base64!").is_err());
+    }
 }

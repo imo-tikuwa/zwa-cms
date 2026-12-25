@@ -72,6 +72,9 @@
   <style>{{ site.custom_css }}</style>
   {%- endif %}
   {%- block head %}{% endblock %}
+  {%- if site.head_code %}
+  {{ site.head_code }}
+  {%- endif %}
 </head>
 <body>
   {%- if drafts %}
@@ -157,6 +160,9 @@
       mark();
     })();
   </script>
+  {%- endif %}
+  {%- if site.body_code %}
+  {{ site.body_code }}
   {%- endif %}
 </body>
 </html>

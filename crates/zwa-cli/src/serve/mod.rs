@@ -90,6 +90,16 @@ pub async fn main(args: impl Iterator<Item = String>) -> ExitCode {
     }
 }
 
+/// For `zwa update`: the server's lock, so no server runs while the binary
+/// is replaced (and none starts meanwhile). None while one runs.
+pub fn lock_for_update(runtime_dir: Option<std::path::PathBuf>) -> Result<Option<std::fs::File>, String> {
+    let dir = match runtime_dir {
+        Some(d) => d,
+        None => dirs::Dirs::from_env()?.runtime,
+    };
+    runtime::try_lock(&dir)
+}
+
 /// `kill` (SIGTERM) stops the server as Ctrl-C does, so the runtime file
 /// is removed then too.
 async fn terminate() {

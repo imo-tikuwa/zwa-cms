@@ -9006,7 +9006,7 @@ dependencies = [
 
 [[package]]
 name = "zwa-app"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "age",
  "axum",
@@ -9029,14 +9029,17 @@ dependencies = [
 
 [[package]]
 name = "zwa-cli"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "axum",
+ "flate2",
  "getrandom 0.3.4",
  "log",
  "percent-encoding",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
+ "tar",
  "tokio",
  "tower",
  "zwa-app",
@@ -9046,7 +9049,7 @@ dependencies = [
 
 [[package]]
 name = "zwa-cms"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "aes-gcm",
  "base64 0.23.1",
@@ -9080,7 +9083,7 @@ dependencies = [
 
 [[package]]
 name = "zwa-core"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "base64 0.23.1",
  "image",
@@ -9097,7 +9100,7 @@ dependencies = [
 
 [[package]]
 name = "zwa-site"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "comrak",
  "minijinja",

@@ -49,6 +49,8 @@ const DESIGN_KEYS = [
   "theme.favicon",
   "theme.footer_text",
   "theme.custom_css",
+  "theme.head_code",
+  "theme.body_code",
 ];
 // Values as the site generator reads them (crates/zwa-site, keys::COLOR_MODE …); "" = the default.
 const COLOR_MODES = [
@@ -634,6 +636,31 @@ function DesignSettings({ values, onChange }: { values: SiteSettings; onChange: 
         spellCheck={false}
         styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)", fontSize: 13 } }}
       />
+      <Textarea
+        label="head に追加するコード"
+        description="すべてのページの </head> の直前に、そのまま入れます。アクセス解析や所有確認のタグなどに使います。"
+        autosize
+        minRows={3}
+        value={values["theme.head_code"] ?? ""}
+        onChange={(e) => set("theme.head_code", e.target.value)}
+        placeholder={'<meta name="google-site-verification" content="…">'}
+        spellCheck={false}
+        styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)", fontSize: 13 } }}
+      />
+      <Textarea
+        label="body の最後に追加するコード"
+        description="すべてのページの </body> の直前に、そのまま入れます。"
+        autosize
+        minRows={3}
+        value={values["theme.body_code"] ?? ""}
+        onChange={(e) => set("theme.body_code", e.target.value)}
+        placeholder={"<script>…</script>"}
+        spellCheck={false}
+        styles={{ input: { fontFamily: "var(--mantine-font-family-monospace)", fontSize: 13 } }}
+      />
+      <Text size="xs" c="dimmed">
+        追加するコードは中身を確かめずに公開し、プレビューでも動きます。信頼できるコードだけを貼ってください。
+      </Text>
       {picking && (
         <MediaPicker
           onPick={(m) => {

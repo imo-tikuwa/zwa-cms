@@ -40,6 +40,8 @@ const CONNECTIONS: &str = "api_connections";
 const ORPHANS: &str = "api_connection_orphans";
 /// `settings.json` key, on the receiving side, for the imported connection.
 const IMPORTED: &str = "api_connection";
+/// `settings.json` key, on the receiving side: GitHub token expiry by site ID.
+const IMPORTED_GITHUB_EXPIRES: &str = "api_connection_github_expires";
 
 pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
@@ -56,6 +58,10 @@ pub struct Bundle {
     pub cloudflare: Credential,
     /// GitHub token per site, keyed by D1 database ID (as `secrets.json`).
     pub github: BTreeMap<String, String>,
+    /// When each GitHub token expires (GitHub's header), by site ID. Absent
+    /// from bundles made by older apps.
+    #[serde(default)]
+    pub github_expires: BTreeMap<String, Option<String>>,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
@@ -70,6 +76,15 @@ pub fn imported(config_dir: &Path) -> Option<ConnectionRef> {
     let bytes = std::fs::read(config_dir.join("settings.json")).ok()?;
     let settings: Map<String, Value> = serde_json::from_slice(&bytes).ok()?;
     serde_json::from_value(settings.get(IMPORTED)?.clone()).ok()
+}
+
+/// On the receiving side: when the imported GitHub token of a site
+/// expires, as GitHub wrote it (e.g. `2027-12-23 10:00:00 +0900`). None
+/// when it does not expire or the app that made the connection did not say.
+pub fn github_expires(config_dir: &Path, site_id: &str) -> Option<String> {
+    let bytes = std::fs::read(config_dir.join("settings.json")).ok()?;
+    let settings: Map<String, Value> = serde_json::from_slice(&bytes).ok()?;
+    settings.get(IMPORTED_GITHUB_EXPIRES)?.get(site_id)?.as_str().map(String::from)
 }
 
 pub fn confirm_code(recipient: &str) -> String {
@@ -116,7 +131,7 @@ fn open(armored: &str, identity: &age::pq::Identity, now: u64) -> Result<Bundle>
 // Files readable by their owner only
 
 /// Writes through a temporary file, so a crash leaves the old file whole.
-fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -237,6 +252,7 @@ fn import_at(config_dir: &Path, armored: &str, now: u64) -> Result<Imported> {
     settings.insert(IMPORTED.into(), serde_json::to_value(&bundle.connection)?);
     settings.insert("account_id".into(), json!(bundle.account_id));
     settings.insert("sites".into(), serde_json::to_value(&bundle.sites)?);
+    settings.insert(IMPORTED_GITHUB_EXPIRES.into(), serde_json::to_value(&bundle.github_expires)?);
     settings.remove("current_site");
 
     let secrets = json!({
@@ -472,6 +488,7 @@ pub async fn create(ctx: &Context, input: CreateInput) -> Result<Created> {
             sites: sites.clone(),
             cloudflare: Credential::ApiToken { token: token.value.clone() },
             github: github.clone(),
+            github_expires: github_expires.clone(),
         };
         let sealed = seal(&bundle, &input.recipient)?;
         // The token it replaces is deleted afterwards.
@@ -580,6 +597,10 @@ mod tests {
             sites: sites.iter().map(|s| site(s)).collect(),
             cloudflare: Credential::ApiToken { token: format!("cf-{id}") },
             github: sites.iter().map(|s| (format!("d1-{s}"), format!("gh-{id}-{s}"))).collect(),
+            github_expires: sites
+                .iter()
+                .map(|s| (s.to_string(), (*s == "a").then(|| "2027-12-23 10:00:00 +0900".to_string())))
+                .collect(),
         }
     }
 
@@ -619,6 +640,8 @@ mod tests {
         let secrets = read(d.join(SECRETS_FILE));
         assert_eq!(secrets["cloudflare"]["token"], "cf-c1");
         assert_eq!(secrets["github"]["d1-b"], "gh-c1-b");
+        assert_eq!(github_expires(&d, "a").as_deref(), Some("2027-12-23 10:00:00 +0900"));
+        assert_eq!(github_expires(&d, "b"), None);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

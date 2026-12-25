@@ -6,6 +6,8 @@
 //! zwa publish --site <site-id> [--theme <dir>]
 //! zwa serve   [--idle-minutes <minutes>] [--config-dir <dir>] [--runtime-dir <dir>]
 //! zwa config  request|import [--config-dir <dir>]
+//! zwa update  [--check | --rollback] [--runtime-dir <dir>]
+//! zwa --version
 //! ```
 //!
 //! `serve` is a local API server for scripts and agents (see `serve`).
@@ -30,6 +32,7 @@ use zwa_site::BuildOptions;
 
 #[cfg(feature = "serve")]
 mod serve;
+mod update;
 
 const USAGE: &str = "使い方:
   zwa build   --site <サイトID> [--theme <テーマのフォルダ>] [--out <出力先>] [--drafts]
@@ -38,6 +41,9 @@ const USAGE: &str = "使い方:
               ローカルの API サーバー（build・publish と違い、環境変数は使いません）
   zwa config request | import
               API サーバー用のサイトと資格情報を、アプリから受け取ります
+  zwa update  [--check | --rollback] [--runtime-dir <フォルダ>]
+              新しい版を確認する（--check）・更新する・元の版に戻す（--rollback）
+  zwa --version
 
 環境変数（build・publish）:
   CLOUDFLARE_API_TOKEN   Cloudflare の API トークン
@@ -286,6 +292,18 @@ async fn wait_for_lock(d1: &D1<'_>) -> Result<zwa_core::publish_lock::PublishLoc
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    match std::env::args().nth(1).as_deref() {
+        Some("--version" | "-V" | "version") => {
+            println!("zwa {}", update::VERSION);
+            return ExitCode::SUCCESS;
+        }
+        Some("--help" | "-h" | "help") => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        Some("update") => return update::main(std::env::args().skip(2)).await,
+        _ => {}
+    }
     #[cfg(feature = "serve")]
     if std::env::args().nth(1).as_deref() == Some("serve") {
         return serve::main(std::env::args().skip(2)).await;

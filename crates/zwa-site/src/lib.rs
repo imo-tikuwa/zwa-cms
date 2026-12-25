@@ -105,6 +105,10 @@ pub mod keys {
     pub const FAVICON: &str = "theme.favicon";
     pub const FOOTER_TEXT: &str = "theme.footer_text";
     pub const CUSTOM_CSS: &str = "theme.custom_css";
+    /// HTML added as is at the end of `<head>` and of `<body>` (analytics,
+    /// verification tags, web fonts and the like).
+    pub const HEAD_CODE: &str = "theme.head_code";
+    pub const BODY_CODE: &str = "theme.body_code";
     /// "light" or "dark"; unset follows the visitor's OS.
     pub const COLOR_MODE: &str = "theme.color_mode";
     /// "-1" (darker), "0" or "1" (brighter).
@@ -423,6 +427,8 @@ pub async fn build(data: &SiteData, options: &BuildOptions) -> Result<Output> {
         favicon => setting(keys::FAVICON),
         footer_text => setting(keys::FOOTER_TEXT),
         custom_css => setting(keys::CUSTOM_CSS).map(|c| Value::from_safe_string(c.replace("</", "<\\/"))),
+        head_code => setting(keys::HEAD_CODE).map(|c| Value::from_safe_string(c.to_string())),
+        body_code => setting(keys::BODY_CODE).map(|c| Value::from_safe_string(c.to_string())),
     };
     let globals =
         context! { site, live_reload => options.live_reload, drafts => options.include_drafts };
@@ -755,7 +761,8 @@ fn image(p: &PostData) -> Option<Image> {
 fn collect_media(out: &mut Output) {
     let re = regex::Regex::new(r#"/(media/[^\s"'()<>,]+)"#).unwrap();
     for (name, bytes) in &out.files {
-        if !name.ends_with(".html") {
+        // CSS too, so a theme can use an uploaded image (e.g. a hero background).
+        if !name.ends_with(".html") && !name.ends_with(".css") {
             continue;
         }
         let html = String::from_utf8_lossy(bytes);

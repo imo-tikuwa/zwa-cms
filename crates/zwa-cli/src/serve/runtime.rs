@@ -29,6 +29,16 @@ fn create_dir(dir: &Path) -> Result<(), String> {
 
 /// Takes the lock for this user's server; held until the file is dropped.
 pub fn lock(dir: &Path) -> Result<File, String> {
+    try_lock(dir)?.ok_or_else(|| {
+        format!(
+            "zwa serve はすでに動いています。接続情報は {} にあります",
+            dir.join(FILE).display()
+        )
+    })
+}
+
+/// Like `lock`, but None while a server holds it.
+pub fn try_lock(dir: &Path) -> Result<Option<File>, String> {
     create_dir(dir)?;
     let path = dir.join(LOCK);
     let file = OpenOptions::new()
@@ -38,11 +48,8 @@ pub fn lock(dir: &Path) -> Result<File, String> {
         .open(&path)
         .map_err(|e| format!("{} を開けません: {e}", path.display()))?;
     match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(std::fs::TryLockError::WouldBlock) => Err(format!(
-            "zwa serve はすでに動いています。接続情報は {} にあります",
-            dir.join(FILE).display()
-        )),
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
         Err(std::fs::TryLockError::Error(e)) => Err(format!("{} をロックできません: {e}", path.display())),
     }
 }

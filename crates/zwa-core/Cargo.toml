@@ -1,6 +1,6 @@
 [package]
 name = "zwa-core"
-version = "0.3.1"
+version = "0.4.0"
 description = "Cloudflare access and publishing shared by the ZWA CMS app and CLI"
 license = "MIT"
 edition = "2024"

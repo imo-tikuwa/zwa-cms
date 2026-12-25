@@ -249,6 +249,10 @@ fn change_action(method: &axum::http::Method, path: &str) -> Option<(String, &'s
         "submissions" => "問い合わせ",
         _ => return None,
     };
+    // A theme draft stays on this PC; only committing it changes the site.
+    if what == "テーマ" && parts.next() == Some("draft") {
+        return (*method == Method::POST && parts.next() == Some("commit")).then_some((site, "テーマを保存"));
+    }
     let action = match (*method == Method::POST, *method == Method::DELETE, what) {
         (true, _, "メディア") => "メディアをアップロード",
         (true, _, _) => match what {
@@ -307,7 +311,20 @@ pub fn router(state: Shared) -> Router {
             get(media).post(media_upload).layer(DefaultBodyLimit::max(zwa_app::media::MAX_BYTES + 1024)),
         )
         .route("/media/{id}", patch(media_update).delete(media_delete))
-        .route("/theme", get(theme).put(theme_save))
+        // Room for a few files at the per-file limit, so an oversized file gets
+        // the theme's own message instead of a bare 413.
+        .route(
+            "/theme",
+            get(theme).put(theme_save).layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
+        .route(
+            "/theme/draft",
+            get(theme_draft)
+                .put(theme_draft_put)
+                .delete(theme_draft_delete)
+                .layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
+        .route("/theme/draft/commit", post(theme_draft_commit))
         .route("/forms", get(forms).post(form_create))
         .route("/forms/{id}", put(form_update).delete(form_delete))
         .route("/forms/{id}/submissions", get(submissions))
@@ -338,6 +355,9 @@ async fn health() -> Json<serde_json::Value> {
 struct SiteInfo {
     id: String,
     title: String,
+    /// When this connection's GitHub token for the site expires (GitHub's
+    /// format, e.g. `2027-12-23 10:00:00 +0900`); null if unknown or never.
+    github_token_expires_at: Option<String>,
 }
 
 async fn sites(axum::extract::State(state): St) -> ApiResult<Vec<SiteInfo>> {
@@ -346,7 +366,11 @@ async fn sites(axum::extract::State(state): St) -> ApiResult<Vec<SiteInfo>> {
         registry
             .sites
             .into_iter()
-            .map(|s| SiteInfo { id: s.id, title: s.title })
+            .map(|s| SiteInfo {
+                github_token_expires_at: zwa_app::api_connection::github_expires(&state.ctx.config_dir, &s.id),
+                id: s.id,
+                title: s.title,
+            })
             .collect(),
     ))
 }
@@ -615,6 +639,54 @@ async fn theme_save(
     Ok(Json(Commit { commit }))
 }
 
+/// The theme draft kept on this PC (null when there is none).
+async fn theme_draft(
+    axum::extract::State(state): St,
+    Path(site): Path<String>,
+) -> ApiResult<Option<zwa_app::theme_draft::Draft>> {
+    let db = state.db(&site).await?;
+    Ok(Json(zwa_app::theme_draft::get(&state.ctx, &db)?))
+}
+
+#[derive(Deserialize)]
+struct ThemeDraftPut {
+    changes: Vec<zwa_app::theme::Change>,
+}
+
+async fn theme_draft_put(
+    axum::extract::State(state): St,
+    Path(site): Path<String>,
+    Json(input): Json<ThemeDraftPut>,
+) -> ApiResult<zwa_app::theme_draft::Draft> {
+    let db = state.db(&site).await?;
+    Ok(Json(zwa_app::theme_draft::put(&state.ctx, &db, &input.changes).await?))
+}
+
+#[derive(Serialize)]
+struct Discarded {
+    discarded: bool,
+}
+
+async fn theme_draft_delete(axum::extract::State(state): St, Path(site): Path<String>) -> ApiResult<Discarded> {
+    let db = state.db(&site).await?;
+    Ok(Json(Discarded { discarded: zwa_app::theme_draft::discard(&state.ctx, &db)? }))
+}
+
+#[derive(Deserialize)]
+struct ThemeDraftCommit {
+    message: String,
+}
+
+async fn theme_draft_commit(
+    axum::extract::State(state): St,
+    Path(site): Path<String>,
+    Json(input): Json<ThemeDraftCommit>,
+) -> ApiResult<Commit> {
+    let db = state.db(&site).await?;
+    let commit = zwa_app::theme_draft::commit(&state.ctx, &db, &input.message).await?;
+    Ok(Json(Commit { commit }))
+}
+
 // Forms and submissions.
 
 async fn forms(axum::extract::State(state): St, Path(site): Path<String>) -> ApiResult<Vec<zwa_app::forms::Form>> {
@@ -713,7 +785,7 @@ async fn preview(axum::extract::State(state): St, Path(site): Path<String>) -> A
     let options = zwa_site::BuildOptions {
         include_drafts: true,
         live_reload: true,
-        theme_files: zwa_app::theme::load_files(&state.ctx, &db).await?,
+        theme_files: zwa_app::theme_draft::preview_files(&state.ctx, &db).await?,
         ..Default::default()
     };
     let build = zwa_app::sitebuild::build_to_dir(&state.ctx, &db, "preview", &options).await?;
@@ -792,7 +864,13 @@ struct PlanResult {
 /// the site changes.
 async fn publish_plan(axum::extract::State(state): St, Path(site): Path<String>) -> ApiResult<PlanResult> {
     let db = state.db(&site).await?;
-    let plan = zwa_app::publish::plan(&state.ctx, &db).await?;
+    let mut plan = zwa_app::publish::plan(&state.ctx, &db).await?;
+    let drafted = zwa_app::theme_draft::count(&state.ctx, &db)?;
+    if drafted > 0 {
+        plan.warnings.push(format!(
+            "GitHub に保存していないテーマの下書きが {drafted} ファイルあります。下書きは公開に含まれません。含めるには、先に下書きを保存してください"
+        ));
+    }
     let (plan_id, expires_at) = state
         .plans
         .create(&site, &plan.fingerprint)
@@ -1077,6 +1155,11 @@ mod tests {
         assert_eq!(a(Method::POST, "/v1/sites/blog/publish/plan"), None);
         assert_eq!(a(Method::POST, "/v1/sites/blog/publish"), None);
         assert_eq!(a(Method::GET, "/v1/sites"), None);
+        // A theme draft stays on this PC until it is committed.
+        assert_eq!(a(Method::PUT, "/v1/sites/blog/theme").as_deref(), Some("blog テーマを保存"));
+        assert_eq!(a(Method::PUT, "/v1/sites/blog/theme/draft"), None);
+        assert_eq!(a(Method::DELETE, "/v1/sites/blog/theme/draft"), None);
+        assert_eq!(a(Method::POST, "/v1/sites/blog/theme/draft/commit").as_deref(), Some("blog テーマを保存"));
     }
 
     #[test]

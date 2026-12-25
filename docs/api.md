@@ -2,6 +2,24 @@
 
 `zwa serve` は、アプリを使わずにサイトを操作するためのローカルの HTTP API です。同じ PC で動くスクリプトや AI エージェントから使う想定です。作成中のため、内容は変わることがあります。
 
+## 入手と更新
+
+Linux（x86_64、glibc 2.34 以降）向けの `zwa` を、公開リポジトリの [Releases](https://github.com/imo-tikuwa/zwa-cms/releases) に載せています。`zwa-v<版>-x86_64-linux.tar.gz` と `.sha256` を取得し、照合してから展開してください。
+
+```
+zwa --version              # 今の版
+zwa update --check         # 新しい版があるか確認するだけ
+zwa update                 # 新しい版に更新する
+zwa update --rollback      # 更新する前の版に戻す
+```
+
+- 自動では更新しません。`zwa update` を実行したときだけ更新します
+- `zwa update` は、Release のファイルを `.sha256` と照合し、取り出した `zwa` が新しい版を `--version` で返すことを確かめてから置き換えます。途中で失敗したときは、元の版のままです
+- 元の版は同じフォルダの `zwa.old` に残します。`zwa update --rollback` で入れ替え、もう一度実行すると戻ります
+- `zwa serve` が動いている間は更新しません。止めてから実行してください。更新中に `zwa serve` を起動することもできません
+- `zwa` を置いたフォルダに書き込める権限で実行してください
+- `zwa --version` に対応したのは 0.4.0 からです。0.3.x からは、手で入れ替えてください
+
 ## 起動と接続
 
 ```
@@ -104,7 +122,7 @@ zwa config import < connection.txt
 ### 全体
 
 - `GET /v1/health`: `{"version": "…"}`
-- `GET /v1/sites`: 登録済みのサイトの `[{id, title}]`
+- `GET /v1/sites`: 登録済みのサイトの `[{id, title, github_token_expires_at}]`。`github_token_expires_at` は、この接続でそのサイトに使う GitHub のトークンの期限で、GitHub の書き方のまま（例 `2027-12-23 10:00:00 +0900`）です。期限がないとき、または接続を作ったアプリが 0.4.0 より前のときは `null` です。期限が近づいたら、アプリで接続を作り直すよう利用者に知らせてください
 - `GET /v1/theme/defaults`: 既定のテーマのファイル（`content` は Base64）
 
 ### 記事・固定ページ
@@ -148,14 +166,22 @@ zwa config import < connection.txt
 
 ### テーマ
 
-サイトの GitHub リポジトリの `theme/` です。
+サイトの GitHub リポジトリの `theme/` です。試している間の変更は、この PC の下書きに置きます。GitHub には完成したものだけを 1 コミットで保存してください。
 
-- `GET /v1/sites/{site}/theme`: `{head, files: [{path, content}]}`（`content` は Base64）
-- `PUT /v1/sites/{site}/theme`: `{"base": "<head>", "changes": [{"path": "style.css", "content": "<Base64>"}], "message": "…"}`。`content` を `null` にすると削除。1 回で 1 コミットになり、`{commit}` を返します。読み込んだ後に GitHub の `theme/` が変わっていたら保存しません
+- `GET /v1/sites/{site}/theme`: `{head, files: [{path, content}]}`（`content` は Base64）。GitHub にあるテーマで、下書きは含みません
+- `PUT /v1/sites/{site}/theme/draft`: `{"changes": [{"path": "style.css", "content": "<Base64>"}]}` を下書きに加えます。`content` を `null` にすると削除。同じパスは後のもので置き換わります。下書きがなければ GitHub の今のコミットから始めます。結果のテンプレートが読めないときは、下書きを変えずにエラーを返します。返り値は `GET` と同じ形です
+- `GET /v1/sites/{site}/theme/draft`: `{base, changes: [{path, content}]}`。下書きがなければ `null`
+- `DELETE /v1/sites/{site}/theme/draft`: 下書きを捨てます。`{discarded}`（下書きがあったか）
+- `POST /v1/sites/{site}/theme/draft/commit`: `{"message": "…"}`。下書きを 1 コミットで GitHub に保存し、下書きを消します。`{commit}` を返します。下書きを始めた後に GitHub の `theme/` が変わっていたら保存しません（`invalid`。下書きを捨てて作り直してください）
+- `PUT /v1/sites/{site}/theme`: 下書きを使わずに直接保存します。`{"base": "<head>", "changes": [...], "message": "…"}`。1 回で 1 コミットになり、`{commit}` を返します。読み込んだ後に GitHub の `theme/` が変わっていたら保存しません
+
+下書きはこの PC のデータのフォルダにあり、別の PC やアプリのテーマ画面からは見えません。プレビューは GitHub のテーマに下書きを重ねて表示し、公開は GitHub のテーマだけを使います。下書きが残っているときは、`publish/plan` の `warnings` で知らせます。
+
+GitHub に保存するとき、1 ファイル 1 MB を超える内容は保存せず、`invalid` のエラーを返します。大きい画像や後で差し替える画像はメディアに上げて、`/media/...` で参照してください。テンプレートと CSS から参照したメディアは公開に含まれます。
 
 ### プレビューと公開
 
-- `POST /v1/sites/{site}/preview`: 下書きも含めてビルドし、`{url, files, warnings}` を返します。プレビューは 127.0.0.1 の別のポートで配信し、次のビルドで開いているページを読み込み直します。`_redirects` の転送も効きます
+- `POST /v1/sites/{site}/preview`: 下書きの記事とテーマの下書きも含めてビルドし、`{url, files, warnings}` を返します。プレビューは 127.0.0.1 の別のポートで配信し、次のビルドで開いているページを読み込み直します。`_redirects` の転送も効きます
 - `GET /v1/sites/{site}/publish/status`: まだサイトに出ていない変更
 - `POST /v1/sites/{site}/publish/plan`: 公開の確認（dry-run）。サイトは変わりません
 - `POST /v1/sites/{site}/publish`: `{"plan_id": "…"}` で公開
