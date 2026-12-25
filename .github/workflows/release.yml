@@ -85,17 +85,17 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           name="zwa-${TAG}-x86_64-linux"
-          mkdir "$name" dist
+          mkdir "$name" release-files
           cp target/release/zwa "$name/"
           strip "$name/zwa"
           cp LICENSE "$name/"
-          tar -czf "dist/$name.tar.gz" "$name"
+          tar -czf "release-files/$name.tar.gz" "$name"
           echo "glibc: $(objdump -T "$name/zwa" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux
-          path: dist/
+          path: release-files/
           if-no-files-found: error
           retention-days: 1
 
@@ -129,14 +129,15 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          mkdir dist
+          # Not "dist": that is the built UI.
+          mkdir release-files
           exe=$(ls target/release/bundle/nsis/*-setup.exe | head -n 1)
-          cp "$exe" "dist/zwa-cms-${TAG}-windows-x64-setup.exe"
+          cp "$exe" "release-files/zwa-cms-${TAG}-windows-x64-setup.exe"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows
-          path: dist/
+          path: release-files/
           if-no-files-found: error
           retention-days: 1
 
